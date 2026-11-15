@@ -1,0 +1,320 @@
+# Semantic layer for the synthetic US Type 2 Diabetes dataset (data/sample/diabetes).
+#
+# This is the "dictionary" the compiler reads: what every business word means in THIS data.
+# It is hand-written so the compiler has something real to run on, and so we can grade the
+# copilot's drafts against it later. Loaded by pharmasql.semantic.load_layer() and checked by
+# validate_layer_against_db() against the actual DuckDB tables.
+#
+# Reading order: tables -> joins -> dimensions -> measures -> metrics (each builds on the last).
+
+version: 1
+name: diabetes_commercial
+description: >
+  Weekly US prescription (Rx) data for a Type 2 Diabetes market, with HCP, product, territory,
+  payer plan and rep call data. Our promoted brand is Glucavex (GLP-1 RA). Data runs from
+  2024-07-05 to 2026-06-26; weeks end on Friday.
+
+# ---------------------------------------------------------------------------------------------
+# TABLES: what exists. Facts hold events to add up; dimensions describe things.
+# ---------------------------------------------------------------------------------------------
+tables:
+  - name: rx_weekly
+    kind: fact
+    description: Weekly prescriptions per HCP, product, payer plan and dispensing channel.
+    grain: [week_ending_date, hcp_id, product_id, plan_id, dispensing_channel]
+    time_column: week_ending_date
+    time_grain: week
+
+  - name: call_activity
+    kind: fact
+    description: One row per sales rep call (detail) on Glucavex.
+    primary_key: [call_id]
+    time_column: call_date
+    time_grain: day
+
+  - name: hcp_master
+    kind: dimension
+    description: Healthcare professionals (prescribers) with specialty, decile and territory.
+    primary_key: [hcp_id]
+
+  - name: product_master
+    kind: dimension
+    description: The four products in the market and which one is our promoted brand.
+    primary_key: [product_id]
+
+  - name: territory_alignment
+    kind: dimension
+    description: Sales territories, districts, regions and the rep covering each territory.
+    primary_key: [territory_id]
+
+  - name: payer_plans
+    kind: dimension
+    description: Insurance plans, their book of business (payer channel) and PBM.
+    primary_key: [plan_id]
+
+  - name: formulary_status
+    kind: dimension
+    description: >
+      Formulary tier and prior-auth status of each product on each plan, with effective date
+      ranges (empty end date = current). Joining it needs a DATE-RANGE match, not a simple key,
+      so it has no join below: formulary questions go to the LLM SQL fallback for now.
+    grain: [plan_id, product_id, effective_start_date]
+
+# ---------------------------------------------------------------------------------------------
+# JOINS: how tables connect. "left" is the many side. The compiler walks these to reach a table.
+# Not declared on purpose: call_activity.rep_id -> territory_alignment.rep_id. It would give a
+# second path from calls to territory; one path (via the HCP) keeps answers unambiguous.
+# NOTE: "on" is quoted because YAML 1.1 reads a bare  on:  key as the boolean True.
+# ---------------------------------------------------------------------------------------------
+joins:
+  - {left: rx_weekly,     right: hcp_master,          "on": [[hcp_id, hcp_id]],             relationship: many_to_one}
+  - {left: rx_weekly,     right: product_master,      "on": [[product_id, product_id]],     relationship: many_to_one}
+  - {left: rx_weekly,     right: payer_plans,         "on": [[plan_id, plan_id]],           relationship: many_to_one}
+  - {left: hcp_master,    right: territory_alignment, "on": [[territory_id, territory_id]], relationship: many_to_one}
+  - {left: call_activity, right: hcp_master,          "on": [[hcp_id, hcp_id]],             relationship: many_to_one}
+  - {left: call_activity, right: product_master,      "on": [[product_id, product_id]],     relationship: many_to_one}
+
+# ---------------------------------------------------------------------------------------------
+# DIMENSIONS: what you can group by or filter on. Synonyms help the LLM map user wording;
+# sample_values let the validator reject typos like "Glucavexx".
+# ---------------------------------------------------------------------------------------------
+dimensions:
+  # --- product ---
+  - name: product_name
+    table: product_master
+    column: product_name
+    description: Brand name of the product.
+    synonyms: [product, brand, drug, medication]
+    sample_values: [Dapravex, Glucavex, Normaglyn, Sitrova]
+  - name: manufacturer
+    table: product_master
+    column: manufacturer
+    synonyms: [company, maker, competitor company]
+    sample_values: [Borealis Bio, Corvane Labs, Halcyon Pharma, Meridian Therapeutics]
+  - name: drug_class
+    table: product_master
+    column: drug_class
+    synonyms: [class, mechanism, MoA, therapy class]
+    sample_values: [DPP-4 inhibitor, GLP-1 RA, SGLT2 inhibitor]
+  - name: is_our_brand
+    table: product_master
+    expr: "is_promoted_brand = 'Y'"
+    type: boolean
+    description: True for our promoted brand (Glucavex), false for competitors.
+    synonyms: [our brand, our product, promoted brand, us vs competitors]
+
+  # --- HCP ---
+  - name: hcp_id
+    table: hcp_master
+    column: hcp_id
+    description: Unique prescriber ID. Use for "top HCPs" style questions.
+    synonyms: [HCP, prescriber, physician, doctor]
+  - name: npi
+    table: hcp_master
+    column: npi
+    synonyms: [NPI number]
+  - name: specialty
+    table: hcp_master
+    column: specialty
+    synonyms: [physician specialty, HCP specialty]
+    sample_values: [Cardiology, Endocrinology, Internal Medicine, Nephrology, Primary Care]
+  - name: decile
+    table: hcp_master
+    column: decile
+    type: numeric
+    description: Prescribing-volume decile, 1 (lowest) to 10 (highest).
+    synonyms: [HCP decile, volume decile]
+  - name: segment
+    table: hcp_master
+    column: segment
+    description: Target = decile 6 and above, actively called on by reps.
+    synonyms: [target segment, targeting, target vs non-target]
+    sample_values: [Non-Target, Target]
+  - name: state
+    table: hcp_master
+    column: state
+    synonyms: [US state]
+
+  # --- geography / sales force ---
+  - name: territory_name
+    table: territory_alignment
+    column: territory_name
+    synonyms: [territory, sales territory]
+  - name: district
+    table: territory_alignment
+    column: district
+    synonyms: [sales district]
+  - name: region
+    table: territory_alignment
+    column: region
+    synonyms: [area, geography, sales region]
+    sample_values: [Midwest, Northeast, South Central, Southeast, West]
+  - name: rep_name
+    table: territory_alignment
+    column: rep_name
+    synonyms: [rep, sales rep, representative]
+
+  # --- payer ---
+  - name: plan_name
+    table: payer_plans
+    column: plan_name
+    synonyms: [plan, payer, insurance plan, health plan]
+    sample_values: [Cash / Uninsured, Evergreen Senior Rx, Harbor Point Employer Plan,
+                    Lakeside Medicaid Managed Care, Northstar Health Commercial,
+                    Northstar Medicare Advantage PD, Ridgeway Commercial HMO, Silverline Part D,
+                    State Medicaid Fee-for-Service, Summitline PPO]
+  - name: payer_channel
+    table: payer_plans
+    column: payer_channel
+    description: Book of business. Grouping TRx by this gives the payer mix.
+    synonyms: [channel, payer type, book of business, payer mix, Medicare, Medicaid, Commercial]
+    sample_values: [Cash, Commercial, Medicaid, Medicare Part D]
+  - name: pbm_name
+    table: payer_plans
+    column: pbm_name
+    synonyms: [PBM, pharmacy benefit manager]
+    sample_values: [Apex Script Services, ClearPath Rx, Unity PBM]
+
+  # --- prescription attributes ---
+  - name: dispensing_channel
+    table: rx_weekly
+    column: dispensing_channel
+    synonyms: [pharmacy channel, retail vs mail, mail order]
+    sample_values: [Mail Order, Retail]
+
+  # --- calls ---
+  - name: call_type
+    table: call_activity
+    column: call_type
+    synonyms: [call channel, detail type, interaction type]
+    sample_values: [In-Person, Lunch & Learn, Virtual]
+
+# ---------------------------------------------------------------------------------------------
+# MEASURES: raw aggregations on fact tables. Building blocks only; users ask for METRICS.
+# additive: false = must not be re-summed across groups (an HCP can appear in several groups).
+# ---------------------------------------------------------------------------------------------
+measures:
+  - {name: trx_sum,          table: rx_weekly,     agg: sum,            expr: trx}
+  - {name: nrx_sum,          table: rx_weekly,     agg: sum,            expr: nrx}
+  - {name: nbrx_sum,         table: rx_weekly,     agg: sum,            expr: nbrx}
+  - {name: days_supply_sum,  table: rx_weekly,     agg: sum,            expr: days_supply}
+  - {name: prescriber_count, table: rx_weekly,     agg: count_distinct, expr: hcp_id, additive: false}
+  - {name: call_count,       table: call_activity, agg: count,          expr: "*"}
+  - {name: called_hcp_count, table: call_activity, agg: count_distinct, expr: hcp_id, additive: false}
+
+# ---------------------------------------------------------------------------------------------
+# METRICS: the business numbers users ask about. simple = a measure (+ optional filters);
+# ratio = metric / metric; derived = formula over other metrics.
+# ---------------------------------------------------------------------------------------------
+metrics:
+  # --- volume (all products unless filtered) ---
+  - name: trx
+    label: TRx
+    type: simple
+    measure: trx_sum
+    description: Total prescriptions (new + refills).
+    synonyms: [total prescriptions, total Rx, scripts, prescriptions, volume]
+  - name: nrx
+    label: NRx
+    type: simple
+    measure: nrx_sum
+    description: New prescriptions (excludes refills).
+    synonyms: [new prescriptions, new Rx, new scripts]
+  - name: nbrx
+    label: NBRx
+    type: simple
+    measure: nbrx_sum
+    description: New-to-brand prescriptions (patients new to that product).
+    synonyms: [new to brand, new-to-brand prescriptions, new patient starts]
+  - name: days_supply
+    label: Days supply
+    type: simple
+    measure: days_supply_sum
+    synonyms: [total days supply, days of therapy]
+  - name: trx_30d_eq
+    label: TRx (30-day equivalent)
+    type: derived
+    expr: "days_supply / 30"
+    metrics: [days_supply]
+    description: Volume normalised to 30-day prescriptions, so a 90-day fill counts as 3.
+    synonyms: [30-day equivalent, normalized TRx, TRx equivalents]
+  - name: prescribers
+    label: Prescribers
+    type: simple
+    measure: prescriber_count
+    description: Number of distinct HCPs who wrote at least one prescription.
+    synonyms: [writers, prescribing HCPs, number of prescribers, breadth]
+
+  # --- our brand only (Glucavex) ---
+  - name: brand_trx
+    label: Glucavex TRx
+    type: simple
+    measure: trx_sum
+    filters: [{dimension: is_our_brand, op: "=", value: true}]
+    synonyms: [our TRx, Glucavex TRx, brand TRx]
+  - name: brand_nrx
+    label: Glucavex NRx
+    type: simple
+    measure: nrx_sum
+    filters: [{dimension: is_our_brand, op: "=", value: true}]
+    synonyms: [our NRx, Glucavex NRx, brand NRx]
+  - name: brand_nbrx
+    label: Glucavex NBRx
+    type: simple
+    measure: nbrx_sum
+    filters: [{dimension: is_our_brand, op: "=", value: true}]
+    synonyms: [our NBRx, Glucavex NBRx, brand NBRx, our new patient starts]
+  - name: brand_prescribers
+    label: Glucavex prescribers
+    type: simple
+    measure: prescriber_count
+    filters: [{dimension: is_our_brand, op: "=", value: true}]
+    synonyms: [Glucavex writers, our prescribers]
+
+  # --- shares and ratios ---
+  - name: market_share
+    label: TRx market share
+    type: ratio
+    numerator: brand_trx
+    denominator: trx
+    format: percent
+    description: >
+      Glucavex TRx as a share of total market TRx. Do NOT also filter by product_name:
+      the denominator must include all products.
+    synonyms: [share, market share, TRx share, MS, brand share]
+  - name: nbrx_share
+    label: NBRx share
+    type: ratio
+    numerator: brand_nbrx
+    denominator: nbrx
+    format: percent
+    description: Glucavex share of new-to-brand prescriptions. Leading indicator of market share.
+    synonyms: [NBRx share, new-to-brand share, share of new patients]
+  - name: new_rx_ratio
+    label: New Rx ratio
+    type: ratio
+    numerator: nrx
+    denominator: trx
+    format: percent
+    description: Share of TRx that are new prescriptions rather than refills.
+    synonyms: [NRx to TRx ratio, new prescription rate]
+
+  # --- field force ---
+  - name: calls
+    label: Calls
+    type: simple
+    measure: call_count
+    description: Number of rep calls (details) on Glucavex.
+    synonyms: [rep calls, details, sales calls, interactions, visits]
+  - name: hcps_called
+    label: HCPs called
+    type: simple
+    measure: called_hcp_count
+    synonyms: [reach, HCPs reached, HCPs detailed]
+  - name: calls_per_hcp
+    label: Calls per HCP
+    type: ratio
+    numerator: calls
+    denominator: hcps_called
+    description: Average call frequency among HCPs who were called.
+    synonyms: [frequency, call frequency]
