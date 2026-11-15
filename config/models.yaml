@@ -1,0 +1,8 @@
+# Which model does which job. Change a line here to swap models; code reads this via LangChain's init_chat_model.
+provider: anthropic
+jobs:
+  semantic_query: claude-haiku-5-5     # question -> SemanticQuery JSON (every question; small model, test vs Sonnet)
+  answer: claude-haiku-5-5             # write the final answer from the result table
+  sql_fallback: claude-sonnet-5-5      # LLM-written SQL for questions the compiler can't express
+  copilot: claude-sonnet-5-5           # draft the semantic layer (once per dataset)
+  judge: claude-sonnet-5-5             # eval judge; swap to another provider later to avoid self-grading

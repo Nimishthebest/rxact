@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pharmasql"
+version = "0.1.0"
+description = "Governed text-to-SQL for pharma commercial data: semantic layer + compiler + LLM fallback, with evals and guardrails."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+    "numpy>=1.26",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "sqlglot>=25.0",
+    "networkx>=3.2",
+]
+
+[project.optional-dependencies]
+# Added from week 2 onwards (agents, tracking, API)
+llm = [
+    "langchain>=0.3",
+    "langchain-anthropic>=0.3",
+    "langgraph>=0.2",
+    "python-dotenv>=1.0",
+    "mlflow>=3.0",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -1,0 +1,43 @@
+# pharma-semantic-sql
+
+Governed text-to-SQL for pharma commercial data: a semantic layer, a compiler that turns structured
+queries into SQL, an LLM fallback, guardrails and evals. Built with LangChain, LangGraph, MLflow and DuckDB.
+
+> Work in progress — see the project document for scope, architecture and plan.
+
+## Quickstart
+
+```bash
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+python scripts/generate_synthetic_data.py              # writes data/sample/{diabetes,immunology}
+pytest -q
+```
+
+## Layout
+
+```
+src/pharmasql/            the application
+  ingest/excel.py         Excel/CSV -> DuckDB tables (one per sheet), names normalised
+  ingest/profiler.py      describes tables: column roles, fact vs dimension, join candidates
+  semantic/models.py      SemanticLayer: tables, joins, dimensions, measures, metrics
+  semantic/query.py       SemanticQuery: what the LLM produces for each question
+  compiler/               (week 2) SemanticQuery + SemanticLayer -> SQL
+scripts/                  dev tools, NOT part of the app
+  generate_synthetic_data.py
+  synthdata/              market simulator + one exporter per dataset style
+config/models.yaml        which Claude model does which job
+tests/                    pytest
+```
+
+## Synthetic datasets (fictional, end June 2026)
+
+| Dataset | Files | Grain | Rx rows | What makes it hard |
+|---|---|---|---|---|
+| `diabetes` | 1 workbook, 7 sheets | weekly | ~49k | Y/N flags; two fact tables at different grains; formulary history with empty end dates |
+| `immunology` | 4 xlsx + 2 csv | monthly | ~36k | cryptic names, codes and bands, a wide-format sheet, calls joined by brand name, Planned vs Submitted calls, 2099-12-31 end dates |
+
+Both include a fictional US payer landscape (10 plans across Commercial, Medicare Part D,
+Medicaid and Cash), formulary status that changes over time, dispensing channel and days supply.
+Built-in signals: the promoted brand grows share, wins share on plans where it becomes Preferred,
+varies by region, and responds to rep calls.
