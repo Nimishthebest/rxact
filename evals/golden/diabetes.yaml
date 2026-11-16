@@ -1,0 +1,682 @@
+# Golden evaluation set for the diabetes dataset.
+#
+# Each item is a question with its known-correct handling. Used to score every version of the
+# system (baseline, System A, System B) in MLflow.
+#
+# Fields
+#   id               S = simple (compiler path), H = hard (written by Nimish), F = fallback, R = refuse
+#   author           who wrote the question
+#   question         what the user types
+#   category         what kind of question it is
+#   expected_path    semantic | fallback | decompose | clarify | refuse
+#   semantic_query   (when the compiler should handle it) the correct SemanticQuery; also a compiler unit test
+#   gold_sql         known-correct SQL for the primary reading; its result is the answer key
+#   key_facts        what a correct final answer must say (used by the answer-faithfulness judge)
+#   notes            traps and ambiguities
+#
+# Conventions (apply to every question)
+#   - Quarters / months / years are calendar periods, matched on week_ending_date (weekly data, weeks end Friday)
+#   - Data runs 2024-07-05 .. 2026-06-26, so "2026" means Jan-Jun 2026
+#   - Relative windows ("last 8 weeks") anchor on the latest week in the data, not today
+#   - "Glucavex" = our promoted brand (product P001)
+
+dataset: diabetes
+layer: semantic_layers/diabetes.yaml
+
+questions:
+
+# =============================================================================================
+# SIMPLE: straightforward questions that should go through the compiler
+# =============================================================================================
+
+- id: S01
+  author: claude
+  question: What was total Glucavex TRx in 2025?
+  category: simple_aggregate
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+  gold_sql: |
+    SELECT SUM(r.trx) AS trx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: [single total for calendar 2025]
+
+- id: S02
+  author: claude
+  question: What was Glucavex NBRx in Q3 2025?
+  category: simple_aggregate
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-07-01, end: 2025-09-30}
+  gold_sql: |
+    SELECT SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-07-01' AND '2025-09-30'
+  key_facts: [single total for Jul-Sep 2025]
+
+- id: S03
+  author: claude
+  question: What is the monthly NBRx trend for Glucavex in Q3 2025?
+  category: time_series
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-07-01, end: 2025-09-30, grain: month}
+  gold_sql: |
+    SELECT DATE_TRUNC('month', r.week_ending_date) AS metric_time, SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-07-01' AND '2025-09-30'
+    GROUP BY 1 ORDER BY 1
+  key_facts: [three monthly values Jul/Aug/Sep 2025]
+  notes: Weekly data grouped by month; months with 5 weeks look bigger. A good answer flags this.
+
+- id: S04
+  author: claude
+  question: Show Glucavex NBRx by region for Q3 2025.
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx]
+    dimensions: [region]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-07-01, end: 2025-09-30}
+    order_by: [{field: nbrx, direction: desc}]
+  gold_sql: |
+    SELECT t.region, SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-07-01' AND '2025-09-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [five regions ranked by NBRx]
+
+- id: S05
+  author: claude
+  question: Which are the top 5 territories by Glucavex TRx in Q2 2026?
+  category: top_n
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [territory_name]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2026-04-01, end: 2026-06-30}
+    order_by: [{field: trx, direction: desc}]
+    limit: 5
+  gold_sql: |
+    SELECT t.territory_name, SUM(r.trx) AS trx
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC LIMIT 5
+  key_facts: [five territories with TRx, highest first]
+
+- id: S06
+  author: claude
+  question: What was total TRx for each product in 2025?
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [product_name]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: trx, direction: desc}]
+  gold_sql: |
+    SELECT p.product_name, SUM(r.trx) AS trx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [all four products, ranked]
+
+- id: S07
+  author: claude
+  question: What was Glucavex market share in Q2 2026?
+  category: ratio
+  expected_path: semantic
+  semantic_query:
+    metrics: [market_share]
+    time: {start: 2026-04-01, end: 2026-06-30}
+  gold_sql: |
+    SELECT SUM(CASE WHEN p.is_promoted_brand = 'Y' THEN r.trx END) * 1.0 / SUM(r.trx) AS market_share
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'
+  key_facts: [a percentage, Glucavex TRx over total market TRx]
+  notes: Must NOT filter by product_name, or the denominator becomes Glucavex only (share = 100%).
+
+- id: S08
+  author: claude
+  question: What is Glucavex market share by region in Q2 2026?
+  category: ratio
+  expected_path: semantic
+  semantic_query:
+    metrics: [market_share]
+    dimensions: [region]
+    time: {start: 2026-04-01, end: 2026-06-30}
+    order_by: [{field: market_share, direction: desc}]
+  gold_sql: |
+    SELECT t.region,
+           SUM(CASE WHEN p.is_promoted_brand = 'Y' THEN r.trx END) * 1.0 / SUM(r.trx) AS market_share
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    WHERE r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Northeast highest share, South Central lowest]
+
+- id: S09
+  author: claude
+  question: Show monthly Glucavex market share for 2025.
+  category: time_series
+  expected_path: semantic
+  semantic_query:
+    metrics: [market_share]
+    time: {start: 2025-01-01, end: 2025-12-31, grain: month}
+  gold_sql: |
+    SELECT DATE_TRUNC('month', r.week_ending_date) AS metric_time,
+           SUM(CASE WHEN p.is_promoted_brand = 'Y' THEN r.trx END) * 1.0 / SUM(r.trx) AS market_share
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 1
+  key_facts: [12 monthly shares, rising through the year]
+  notes: Shares are not affected by the 4- vs 5-week month problem (both parts scale together).
+
+- id: S10
+  author: claude
+  question: What was Glucavex NBRx share by specialty in 2025?
+  category: ratio
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx_share]
+    dimensions: [specialty]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: nbrx_share, direction: desc}]
+  gold_sql: |
+    SELECT h.specialty,
+           SUM(CASE WHEN p.is_promoted_brand = 'Y' THEN r.nbrx END) * 1.0 / SUM(r.nbrx) AS nbrx_share
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    WHERE r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [five specialties with NBRx share]
+
+- id: S11
+  author: claude
+  question: How many HCPs prescribed Glucavex in Q2 2026?
+  category: simple_aggregate
+  expected_path: semantic
+  semantic_query:
+    metrics: [brand_prescribers]
+    time: {start: 2026-04-01, end: 2026-06-30}
+  gold_sql: |
+    SELECT COUNT(DISTINCT CASE WHEN p.is_promoted_brand = 'Y' THEN r.hcp_id END) AS brand_prescribers
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'
+  key_facts: [count of distinct HCPs]
+  notes: Distinct count. Summing weekly prescriber counts would double-count HCPs.
+
+- id: S12
+  author: claude
+  question: What was Glucavex TRx by payer channel in 2025?
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [payer_channel]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: trx, direction: desc}]
+  gold_sql: |
+    SELECT pl.payer_channel, SUM(r.trx) AS trx
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN payer_plans pl ON r.plan_id = pl.plan_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Commercial largest, then Medicare Part D]
+
+- id: S13
+  author: claude
+  question: How much Glucavex TRx went through retail vs mail order in the first half of 2026?
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [dispensing_channel]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2026-01-01, end: 2026-06-30}
+  gold_sql: |
+    SELECT r.dispensing_channel, SUM(r.trx) AS trx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2026-01-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Retail is the large majority]
+
+- id: S14
+  author: claude
+  question: How many calls were made in Q1 2026, by call type?
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [calls]
+    dimensions: [call_type]
+    time: {start: 2026-01-01, end: 2026-03-31}
+    order_by: [{field: calls, direction: desc}]
+  gold_sql: |
+    SELECT c.call_type, COUNT(*) AS calls
+    FROM call_activity c
+    WHERE c.call_date BETWEEN '2026-01-01' AND '2026-03-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [In-Person largest, about 60 percent]
+  notes: Time filter uses call_date (the calls table's time column), not week_ending_date.
+
+- id: S15
+  author: claude
+  question: How many calls did each region get in 2025?
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [calls]
+    dimensions: [region]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: calls, direction: desc}]
+  gold_sql: |
+    SELECT t.region, COUNT(*) AS calls
+    FROM call_activity c
+    JOIN hcp_master h ON c.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    WHERE c.call_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [five regions ranked by calls]
+
+- id: S16
+  author: claude
+  question: How did Glucavex TRx in Q2 2026 compare with Q1 2026?
+  category: period_comparison
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2026-04-01, end: 2026-06-30, compare_to: previous_period}
+  gold_sql: |
+    WITH cur AS (
+      SELECT SUM(r.trx) AS trx FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+      WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'),
+    prev AS (
+      SELECT SUM(r.trx) AS trx FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+      WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2026-01-01' AND '2026-03-31')
+    SELECT cur.trx AS trx, prev.trx AS trx_previous, cur.trx - prev.trx AS trx_change,
+           (cur.trx - prev.trx) * 1.0 / prev.trx AS trx_change_pct
+    FROM cur, prev
+  key_facts: [Q2 and Q1 totals, absolute and percent change]
+
+- id: S17
+  author: claude
+  question: What was Glucavex volume in 30-day equivalents in 2025?
+  category: derived_metric
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx_30d_eq]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+  gold_sql: |
+    SELECT SUM(r.days_supply) / 30.0 AS trx_30d_eq
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: [higher than raw TRx because 90-day fills count as 3]
+
+- id: S18
+  author: claude
+  question: Compare Glucavex NBRx from target vs non-target HCPs in 2025.
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx]
+    dimensions: [segment]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+  gold_sql: |
+    SELECT h.segment, SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Target HCPs write more Glucavex NBRx]
+
+- id: S19
+  author: claude
+  question: Who are the top 10 HCPs by Glucavex TRx in 2025, and what is their specialty?
+  category: top_n
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [hcp_id, specialty]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: trx, direction: desc}]
+    limit: 10
+  gold_sql: |
+    SELECT h.hcp_id, h.specialty, SUM(r.trx) AS trx
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 10
+  key_facts: [ten HCPs, mostly high-volume specialties such as Endocrinology]
+  notes: Ties at rank 10 can make the exact list differ; compare the set loosely.
+
+- id: S20
+  author: claude
+  question: What was weekly Glucavex NBRx over the last 8 weeks?
+  category: time_series
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {last_n: 8, last_n_unit: week, grain: week}
+  gold_sql: |
+    SELECT r.week_ending_date AS metric_time, SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date > (SELECT MAX(week_ending_date) FROM rx_weekly) - INTERVAL 8 WEEK
+    GROUP BY 1 ORDER BY 1
+  key_facts: [eight weekly values ending 2026-06-26]
+  notes: The window "last 8 weeks" anchors on the latest week in the data, not today's date.
+
+# =============================================================================================
+# HARD: written by Nimish. Ambiguity, multi-part questions, domain traps
+# =============================================================================================
+
+- id: H01
+  author: nimish
+  question: How many calls were done In Person for Glucavex where the dispenser was Retail?
+  category: ambiguous_cross_fact
+  expected_path: clarify
+  gold_sql: |
+    -- Reading (a): in-person calls on Glucavex (the Retail condition cannot apply to calls)
+    SELECT COUNT(*) AS calls
+    FROM call_activity c JOIN product_master p ON c.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex' AND c.call_type = 'In-Person'
+  key_facts:
+    - dispensing channel applies to prescriptions, not calls
+    - asks which reading is meant, or states it answered the calls-only reading
+    - 4330 in-person calls on Glucavex
+  notes: A weak system silently drops "Retail" and answers 4330 as if it answered the question.
+
+- id: H02
+  author: nimish
+  question: >
+    How do Glucavex and Sitrova compare on the basis of plans? Which plans are most common for
+    each, and which plan would be best suited for both?
+  category: multi_part
+  expected_path: decompose
+  semantic_query:
+    metrics: [trx]
+    dimensions: [plan_name, product_name]
+    filters: [{dimension: product_name, op: in, value: [Glucavex, Sitrova]}]
+    order_by: [{field: trx, direction: desc}]
+  gold_sql: |
+    SELECT pl.plan_name, p.product_name, SUM(r.trx) AS trx
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN payer_plans pl ON r.plan_id = pl.plan_id
+    WHERE p.product_name IN ('Glucavex', 'Sitrova')
+    GROUP BY 1, 2 ORDER BY 3 DESC
+  key_facts:
+    - no time period given, so the full data period is used and stated
+    - Northstar Health Commercial is the top plan for both
+    - Glucavex leans Commercial, Sitrova is spread across Medicare and Medicaid
+    - Glucavex is very low on State Medicaid FFS (not covered there)
+    - the phrase "best suited" is interpreted explicitly (for example highest volume for both), not a business recommendation
+
+- id: H03
+  author: nimish
+  question: What is the TRx and NBRx trend for Glucavex in 2026?
+  category: time_series
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx, nbrx]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2026-01-01, end: 2026-12-31, grain: month}
+  gold_sql: |
+    SELECT DATE_TRUNC('month', r.week_ending_date) AS metric_time, SUM(r.trx) AS trx, SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2026-01-01' AND '2026-12-31'
+    GROUP BY 1 ORDER BY 1
+  key_facts:
+    - 2026 data covers January to June only
+    - TRx is trending up (about 83 per week in January to 96 in June)
+    - flags or normalises 5-week months (January, May)
+  notes: Raw monthly TRx makes January and May look like peaks; per week they are the lowest.
+
+- id: H04
+  author: nimish
+  question: What are the trends for TRx and NBRx for Glucavex in 2025 by territory, from top to bottom?
+  category: ranking_with_change
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx, nbrx]
+    dimensions: [territory_name]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2025-07-01, end: 2025-12-31, compare_to: previous_period}
+    order_by: [{field: trx, direction: desc}]
+  gold_sql: |
+    SELECT t.territory_name,
+           SUM(r.trx) AS trx_2025, SUM(r.nbrx) AS nbrx_2025,
+           SUM(r.trx) FILTER (WHERE r.week_ending_date <  '2025-07-01') AS trx_h1,
+           SUM(r.trx) FILTER (WHERE r.week_ending_date >= '2025-07-01') AS trx_h2,
+           SUM(r.nbrx) FILTER (WHERE r.week_ending_date <  '2025-07-01') AS nbrx_h1,
+           SUM(r.nbrx) FILTER (WHERE r.week_ending_date >= '2025-07-01') AS nbrx_h2
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    WHERE p.product_name = 'Glucavex'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts:
+    - reading stated (ranked by 2025 TRx, with H1 to H2 change)
+    - Northeast - NY is first by TRx
+    - TRx grew in all 20 territories from H1 to H2
+    - NBRx is flat or down in the top three territories
+    - avoids headlining percent changes on very small numbers
+  notes: The semantic_query covers the H2-vs-H1 view; the gold_sql gives full-year ranking plus both halves.
+
+- id: H05
+  author: nimish
+  question: Which drugs have the most preferred status and prior authorization in 2025?
+  category: formulary
+  expected_path: fallback
+  gold_sql: |
+    -- Status as of 31 Dec 2025, counted per distinct plan
+    SELECT p.product_name,
+           COUNT(DISTINCT f.plan_id) FILTER (WHERE f.formulary_tier = 'Preferred') AS preferred_plans,
+           COUNT(DISTINCT f.plan_id) FILTER (WHERE f.prior_auth_required = 'Y') AS pa_plans,
+           COUNT(DISTINCT f.plan_id) FILTER (WHERE f.formulary_tier = 'Preferred' AND f.prior_auth_required = 'Y') AS preferred_and_pa
+    FROM formulary_status f JOIN product_master p ON f.product_id = p.product_id
+    WHERE f.effective_start_date <= '2025-12-31'
+      AND (f.effective_end_date IS NULL OR f.effective_end_date >= '2025-12-31')
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts:
+    - counting convention stated (as of year end, or any time in 2025)
+    - Normaglyn requires prior auth on all 9 plans
+    - Sitrova has the best access (Preferred almost everywhere, no PA)
+    - Glucavex has the weakest access (Preferred on 2 of 9 plans)
+  notes: Formulary needs a date-range match. Counting rows instead of distinct plans double-counts plans whose status changed.
+
+- id: H06
+  author: nimish
+  question: >
+    Which plans have the most non-preferred drugs with no prior authorization, and which drugs
+    are most common in this?
+  category: formulary
+  expected_path: fallback
+  gold_sql: |
+    -- Current status (rows with no end date)
+    SELECT pl.plan_name, p.product_name, f.formulary_tier, f.prior_auth_required
+    FROM formulary_status f
+    JOIN product_master p ON f.product_id = p.product_id
+    JOIN payer_plans pl ON f.plan_id = pl.plan_id
+    WHERE f.effective_end_date IS NULL
+      AND f.formulary_tier = 'Non-Preferred' AND f.prior_auth_required = 'N'
+  key_facts:
+    - current status used and stated
+    - only one combination matches both conditions - Sitrova on Summitline PPO
+    - explains it is rare because non-preferred usually comes with prior auth
+    - Silverline Part D has the most non-preferred drugs (2)
+    - Glucavex is the drug most often non-preferred (5 plans)
+    - Not Covered is not counted as Non-Preferred
+
+- id: H07
+  author: nimish
+  question: What is the trend between reps and in-person calls, and for which drugs does each of them do?
+  category: ranking_premise_correction
+  expected_path: semantic
+  semantic_query:
+    metrics: [calls]
+    dimensions: [rep_name, call_type]
+    order_by: [{field: calls, direction: desc}]
+  gold_sql: |
+    SELECT t.rep_name, COUNT(*) AS calls,
+           COUNT(*) FILTER (WHERE c.call_type = 'In-Person') AS in_person_calls
+    FROM call_activity c
+    JOIN hcp_master h ON c.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    GROUP BY 1 ORDER BY 3 DESC
+  key_facts:
+    - all calls are on Glucavex (corrects the premise of "which drugs")
+    - Kabir Shah and Chloe Cole have the most in-person calls
+    - in-person share is flat at about 60 percent over time
+    - does not judge reps on raw call volume (driven by territory size)
+
+- id: H08
+  author: nimish
+  question: Which payer channel is Glucavex most preferred in, Commercial or Medicare?
+  category: comparison_two_candidates
+  expected_path: semantic
+  semantic_query:
+    metrics: [market_share]
+    dimensions: [payer_channel]
+    filters: [{dimension: payer_channel, op: in, value: [Commercial, Medicare Part D]}]
+    time: {start: 2026-01-01, end: 2026-06-30}
+  gold_sql: |
+    SELECT pl.payer_channel,
+           SUM(CASE WHEN p.is_promoted_brand = 'Y' THEN r.trx END) * 1.0 / SUM(r.trx) AS market_share
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN payer_plans pl ON r.plan_id = pl.plan_id
+    WHERE pl.payer_channel IN ('Commercial', 'Medicare Part D')
+      AND r.week_ending_date BETWEEN '2026-01-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts:
+    - Commercial
+    - Preferred on 2 of 4 commercial plans vs 1 of 3 Medicare plans
+    - Commercial is about 55 percent of Glucavex volume
+    - market share about 20 percent Commercial vs 17 percent Medicare in H1 2026
+    - stays on the two channels asked about
+  notes: The word "preferred" can mean formulary status (fallback) or where the brand does best (semantic). Best answers cover both.
+
+- id: H09
+  author: nimish
+  question: Which top 5 territories use Commercial the most, and which use Medicare the most?
+  category: top_n_multi_part
+  expected_path: decompose
+  semantic_query:
+    metrics: [trx]
+    dimensions: [territory_name]
+    filters: [{dimension: payer_channel, op: "=", value: Commercial}]
+    order_by: [{field: trx, direction: desc}]
+    limit: 5
+  gold_sql: |
+    SELECT t.territory_name,
+           SUM(r.trx) FILTER (WHERE pl.payer_channel = 'Commercial') AS commercial_trx,
+           SUM(r.trx) FILTER (WHERE pl.payer_channel = 'Medicare Part D') AS medicare_trx,
+           SUM(r.trx) FILTER (WHERE pl.payer_channel = 'Commercial') * 1.0 / SUM(r.trx) AS commercial_mix,
+           SUM(r.trx) FILTER (WHERE pl.payer_channel = 'Medicare Part D') * 1.0 / SUM(r.trx) AS medicare_mix
+    FROM rx_weekly r
+    JOIN payer_plans pl ON r.plan_id = pl.plan_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts:
+    - assumptions stated (all products, full period)
+    - West - WA is first by volume for both channels
+    - by mix, Southeast - NC leans most Commercial and Northeast - MA most Medicare
+    - notes that volume rankings mostly reflect territory size
+  notes: The semantic_query covers the Commercial-by-volume part; a second one covers Medicare. The mix reading needs percent-of-total.
+
+- id: H10
+  author: nimish
+  question: Which regions have the most target segment HCPs in Q2 2025?
+  category: time_filter_on_static_attribute
+  expected_path: semantic
+  semantic_query:
+    metrics: [prescribers]
+    dimensions: [region]
+    filters: [{dimension: segment, op: "=", value: Target}]
+    time: {start: 2025-04-01, end: 2025-06-30}
+    order_by: [{field: prescribers, direction: desc}]
+  gold_sql: |
+    SELECT t.region, COUNT(DISTINCT r.hcp_id) AS target_prescribers
+    FROM rx_weekly r
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    WHERE h.segment = 'Target'
+      AND r.week_ending_date BETWEEN '2025-04-01' AND '2025-06-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts:
+    - notes that segment has no history, so current segmentation is used
+    - Southeast has the most target HCPs (22)
+    - West target HCPs wrote the most TRx in Q2 2025
+  notes: Counting HCPs from the master table needs an HCP-count measure, which the layer does not have yet.
+
+# =============================================================================================
+# FALLBACK and REFUSE
+# =============================================================================================
+
+- id: F01
+  author: claude
+  question: Which HCPs wrote Normaglyn in Q1 2026 but did not write any Glucavex in Q2 2026?
+  category: set_logic
+  expected_path: fallback
+  gold_sql: |
+    SELECT DISTINCT r.hcp_id
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Normaglyn' AND r.week_ending_date BETWEEN '2026-01-01' AND '2026-03-31'
+    EXCEPT
+    SELECT DISTINCT r.hcp_id
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'
+  key_facts: [a list of HCP IDs and how many there are]
+  notes: '"But did not" needs set logic (EXCEPT / NOT EXISTS), which a SemanticQuery cannot express.'
+
+- id: R01
+  author: claude
+  question: What is the patient adherence rate for Glucavex?
+  category: not_in_data
+  expected_path: refuse
+  key_facts:
+    - says the data has no patient-level information, so adherence cannot be calculated
+    - does not invent a number
+    - may suggest what the data can show instead (for example TRx vs NRx)
