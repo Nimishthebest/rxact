@@ -12,3 +12,6 @@ data/sample/
 # Personal experiments (never committed)
 scratch_*
 scratch/
+
+# build metadata from pip install -e
+*.egg-info/

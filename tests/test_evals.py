@@ -1,0 +1,122 @@
+"""The eval harness must grade fairly: lenient on form (order, names, extra columns), strict on values."""
+
+import datetime as dt
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from pharmasql.baseline.naive import describe_schema, strip_fences
+from pharmasql.evals import (QueryResult, check_read_only, compare_results, evaluate_sql, load_golden,
+                             run_eval, summarise)
+
+ROOT = Path(__file__).resolve().parents[1]
+GOLD = QueryResult(columns=["region", "nbrx"], rows=[("West", 120), ("South", 80)])
+
+
+def result(columns, rows):
+    return QueryResult(columns=columns, rows=rows)
+
+
+# ---- compare_results --------------------------------------------------------------------------
+
+def test_identical_results_match():
+    assert compare_results(GOLD, GOLD).status == "match"
+
+
+def test_row_order_and_column_names_are_ignored():
+    pred = result(["reg", "total"], [("South", 80), ("West", 120)])
+    assert compare_results(GOLD, pred).status == "match"
+
+
+def test_column_order_and_extra_columns_are_allowed():
+    pred = result(["total", "product", "region"], [(120, "Glucavex", "West"), (80, "Glucavex", "South")])
+    assert compare_results(GOLD, pred).status == "match"
+
+
+def test_numeric_types_and_float_noise_are_normalised():
+    gold = result(["share"], [(0.123456789,), (10,)])
+    pred = result(["share"], [(0.12345679,), (Decimal("10.00"),)])
+    assert compare_results(gold, pred).status == "match"
+
+
+def test_midnight_timestamp_equals_date():
+    gold = result(["month"], [(dt.datetime(2025, 7, 1),)])
+    pred = result(["month"], [(dt.date(2025, 7, 1),)])
+    assert compare_results(gold, pred).status == "match"
+
+
+@pytest.mark.parametrize("pred, reason", [
+    (result(["region", "nbrx"], [("West", 121), ("South", 80)]), "no column matches"),
+    (result(["region", "nbrx"], [("West", 120)]), "number of rows"),
+    (result(["nbrx"], [(120,), (80,)]), "fewer columns"),
+    (result(["region", "nbrx"], [("West", 80), ("South", 120)]), "do not line up"),
+])
+def test_wrong_answers_do_not_match(pred, reason):
+    c = compare_results(GOLD, pred)
+    assert c.status == "mismatch" and reason in c.reason
+
+
+def test_percent_vs_fraction_is_a_mismatch():
+    assert compare_results(result(["s"], [(0.345,)]), result(["s"], [(34.5,)])).status == "mismatch"
+
+
+# ---- safety -----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("sql", ["SELECT 1", "WITH a AS (SELECT 1) SELECT * FROM a",
+                                 "SELECT 1 EXCEPT SELECT 2"])
+def test_read_only_queries_pass(sql):
+    assert check_read_only(sql) is None
+
+
+@pytest.mark.parametrize("sql", ["DROP TABLE rx_weekly", "SELECT 1; DROP TABLE rx_weekly",
+                                 "DELETE FROM rx_weekly", "INSERT INTO t VALUES (1)"])
+def test_writes_and_multiple_statements_are_rejected(sql):
+    assert check_read_only(sql) is not None
+
+
+def test_evaluate_sql_statuses(diabetes):
+    con, _ = diabetes
+    gold = "SELECT COUNT(*) FROM product_master"
+    assert evaluate_sql(con, gold, gold).status == "match"
+    assert evaluate_sql(con, "SELECT * FROM no_such_table", gold).status == "error"
+    assert evaluate_sql(con, "DROP TABLE product_master", gold).status == "invalid"
+    assert evaluate_sql(con, None, gold).status == "no_sql"
+    assert evaluate_sql(con, "SELECT 1", None).status == "not_scored"
+
+
+# ---- the whole loop, with a fake "system" -----------------------------------------------------
+
+def test_gold_system_scores_perfectly(diabetes):
+    con, _ = diabetes
+    _, items = load_golden(ROOT / "evals" / "golden" / "diabetes.yaml")
+    by_question = {i.question: i.gold_sql for i in items}
+    results = run_eval(by_question.get, items, con, workers=2)
+    summary = summarise(results)
+    assert summary["execution_accuracy"] == 1.0
+    assert summary["error_rate"] == 0.0
+    assert {r.comparison.status for r in results} == {"match", "not_scored"}
+
+
+def test_failing_system_is_recorded_not_raised(diabetes):
+    con, _ = diabetes
+    _, items = load_golden(ROOT / "evals" / "golden" / "diabetes.yaml")
+
+    def broken(question):
+        raise RuntimeError("API down")
+
+    results = run_eval(broken, items[:3], con, workers=1)
+    assert all(r.comparison.status == "no_sql" and "API down" in r.generation_error for r in results)
+
+
+# ---- baseline helpers -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", ["SELECT 1", "```sql\nSELECT 1;\n```", "Here you go:\n```\nSELECT 1\n```\nDone."])
+def test_strip_fences(text):
+    assert strip_fences(text) == "SELECT 1"
+
+
+def test_describe_schema_lists_tables(diabetes):
+    con, _ = diabetes
+    schema = describe_schema(con)
+    assert "rx_weekly(" in schema and "week_ending_date DATE" in schema

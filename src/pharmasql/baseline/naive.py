@@ -1,6 +1,8 @@
 # src/pharmasql/baseline/naive.py
 """Naive text-to-SQL baseline: database schema + question -> LLM -> SQL. No semantic layer."""
 
+import re
+
 from langchain_core.prompts import ChatPromptTemplate
 
 SYSTEM = """You are an expert analyst writing DuckDB SQL.
@@ -34,6 +36,20 @@ def generate_sql(question: str, schema: str, model) -> str:
         ("human", "{question}"),
     ])
     chain = prompt | model
-    # TODO: invoke the chain with schema and question, take .content
-    # TODO: strip ```sql ... ``` fences if present, then return the SQL
-    ...
+    reply = chain.invoke({"schema": schema, "question": question})
+    return strip_fences(_text(reply))
+
+
+def strip_fences(text: str) -> str:
+    """Models often wrap SQL in ```sql ... ``` despite being told not to. Keep only the SQL."""
+    match = re.search(r"```(?:sql)?\s*(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
+    sql = match.group(1) if match else text
+    return sql.strip().rstrip(";").strip()
+
+
+def _text(reply) -> str:
+    """AIMessage.content is a string, or a list of content blocks; return just the text."""
+    content = reply.content
+    if isinstance(content, str):
+        return content
+    return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)

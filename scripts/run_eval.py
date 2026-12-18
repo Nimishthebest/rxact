@@ -1,0 +1,98 @@
+"""Score a system on the golden set and log the run to MLflow.
+
+    python scripts/run_eval.py --system baseline                   # model from config (sql_fallback job)
+    python scripts/run_eval.py --system baseline --model answer    # a job name or a model id
+    python scripts/run_eval.py --system baseline --only S01,S02,H05
+    python scripts/run_eval.py --system gold                       # sanity check: gold vs itself = 1.0, no LLM
+
+Then `mlflow ui` and open the "pharma-semantic-sql" experiment to compare runs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def build_system(name: str, model_job: str, con, items):
+    if name == "gold":
+        by_question = {i.question: i.gold_sql for i in items}
+        return by_question.get, "none"
+
+    if name == "baseline":
+        from pharmasql.baseline.naive import describe_schema, generate_sql
+        from pharmasql.config import chat_model, model_name
+
+        schema = describe_schema(con)
+        model = chat_model(model_job)
+        try:  # fail fast on a bad API key / model id instead of logging N identical failures
+            model.invoke("Reply with OK.")
+        except Exception as e:  # noqa: BLE001
+            raise SystemExit(f"model check failed for {model_name(model_job)}: {type(e).__name__}: {e}")
+        return (lambda question: generate_sql(question, schema, model)), model_name(model_job)
+
+    raise SystemExit(f"unknown system '{name}' (choose: baseline, gold)")
+
+
+def git_commit() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                              capture_output=True, text=True, check=True).stdout.strip()
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--system", default="baseline")
+    parser.add_argument("--model", default="sql_fallback", help="job name from config/models.yaml, or a model id")
+    parser.add_argument("--golden", default=str(ROOT / "evals" / "golden" / "diabetes.yaml"))
+    parser.add_argument("--only", help="comma-separated item ids")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--no-mlflow", action="store_true", help="print the report only")
+    args = parser.parse_args()
+
+    from dotenv import load_dotenv
+
+    from pharmasql.evals import format_report, load_golden, log_to_mlflow, run_eval, summarise
+    from pharmasql.ingest import connect, load_files
+
+    load_dotenv(ROOT / ".env")
+    golden, items = load_golden(args.golden)
+    if args.only:
+        wanted = set(args.only.split(","))
+        items = [i for i in items if i.id in wanted]
+
+    data_dir = ROOT / "data" / "sample" / golden["dataset"]
+    if not data_dir.exists():
+        sys.exit(f"{data_dir} not found: run scripts/generate_synthetic_data.py first")
+    con = connect()
+    load_files(sorted(data_dir.iterdir()), con)
+
+    system, model = build_system(args.system, args.model, con, items)
+
+    if args.no_mlflow:
+        results = run_eval(system, items, con, workers=args.workers)
+        print(format_report(results, summarise(results)))
+        return
+
+    import mlflow
+
+    mlflow.set_experiment("pharma-semantic-sql")
+    mlflow.langchain.autolog()  # each LLM call becomes a trace linked to the active run
+    with mlflow.start_run(run_name=f"{args.system}-{model}") as run:
+        results = run_eval(system, items, con, workers=args.workers)
+        summary = summarise(results)
+        params = {"system": args.system, "model": model, "dataset": golden["dataset"],
+                  "golden": Path(args.golden).name, "n_items": len(items), "git_commit": git_commit()}
+        log_to_mlflow(results, summary, params)
+    print(format_report(results, summary))
+    print(f"\nMLflow run {run.info.run_id}")
+
+
+if __name__ == "__main__":
+    main()
