@@ -14,6 +14,7 @@ python scripts/generate_synthetic_data.py              # writes data/sample/{dia
 pytest -q
 python scripts/run_eval.py --system baseline           # score the naive baseline; needs ANTHROPIC_API_KEY in .env
 python scripts/run_eval.py --system semantic           # score the governed path (LLM -> SemanticQuery -> compiler)
+python scripts/run_eval.py --system assistant          # whole pipeline: routing + SQL + answers graded by the judge
 python scripts/ask.py --show-sql "What was Glucavex market share by region in Q2 2026?"
 mlflow ui                                              # compare runs in the "pharma-semantic-sql" experiment
 ```
@@ -39,10 +40,11 @@ src/pharmasql/            the application
   baseline/naive.py       schema + question -> LLM -> SQL (no semantic layer); the bar to beat
   evals/compare.py        runs SQL read-only with a timeout; execution-accuracy result matching
   evals/runner.py         scores any question->SQL system on a golden set, logs to MLflow
+  evals/judge.py          answer judge: grades answer text against golden key_facts, one verdict per fact
   config.py               config/models.yaml job -> LangChain chat model
 scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py
-  run_eval.py             python scripts/run_eval.py --system baseline|semantic|full|gold [--model JOB|ID] [--only S01,H05]
+  run_eval.py             python scripts/run_eval.py --system baseline|semantic|full|assistant|gold [--model JOB|ID] [--only S01,H05]
   ask.py                  python scripts/ask.py "question" [--show-sql]   (or no question: interactive)
   synthdata/              market simulator + one exporter per dataset style
 config/models.yaml        which Claude model does which job

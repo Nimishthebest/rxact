@@ -136,7 +136,7 @@ class Assistant:
         parts = []
         for p in state["plan"].parts:
             try:
-                parts.append(PartResult(question=p.question, query=p.query, sql=p.sql, result=run_query(self.con, p.sql)))
+                parts.append(PartResult(question=p.question, query=p.query, sql=p.sql, result=run_query(self.con.cursor(), p.sql)))
             except Exception as e:  # noqa: BLE001 - report, don't crash the session
                 return {"error": f"The query failed to run: {e}"}
         return {"parts": parts}
@@ -178,7 +178,7 @@ class Assistant:
             self._first_simple_metric(query.metrics[0])).measure).table)
         if fact.time_grain != "week" or not fact.time_column:
             return None
-        rows = self.con.execute(
+        rows = self.con.cursor().execute(  # a cursor per call: safe when questions run in parallel
             f"SELECT CAST(DATE_TRUNC('{grain}', \"{fact.time_column}\") AS DATE), COUNT(DISTINCT \"{fact.time_column}\") "
             f'FROM "{fact.name}" GROUP BY 1').fetchall()
         counts = dict(rows)

@@ -11,8 +11,11 @@ Scores
 - error_rate                share whose SQL failed to run or was not a read-only query
 - routing_accuracy          (systems that report a route) share whose route matches expected_path;
   routing_accuracy_<path>   also split by expected_path. The "unsupported" route counts as "fallback".
-Items without gold SQL (refuse) are listed but not scored for SQL; routing still scores them.
-For clarify / decompose items the gold SQL is the *primary reading*, so a miss there is softer.
+- answer_quality            (systems that return answer text, with a judge) mean share of key_facts
+  answer_quality_<path>     the judge marks as met; also split by expected_path. See judge.py.
+Items without gold SQL (refuse) are listed but not scored for SQL; routing and answers still are.
+For clarify / decompose items the gold SQL is the *primary reading*, so a miss there is softer:
+answer_quality is the better measure for them.
 """
 
 from __future__ import annotations
@@ -27,16 +30,19 @@ import yaml
 from pydantic import BaseModel
 
 from .compare import Comparison, evaluate_sql
+from .judge import AnswerJudge, Judgement
 
 ROUTE_TO_PATH = {"semantic": "semantic", "decompose": "decompose", "clarify": "clarify",
                  "refuse": "refuse", "unsupported": "fallback", "fallback": "fallback", "failed": "failed"}
 
 
 class SystemOutput(BaseModel):
-    """What a system may return instead of a bare SQL string: the SQL plus the route it chose."""
+    """What a system may return instead of a bare SQL string: the SQL, the route it chose, and
+    (for systems that answer) the final answer text the judge grades."""
 
     sql: str | None = None
     route: str | None = None
+    answer: str | None = None
 
 
 System = Callable[[str], "str | None | SystemOutput"]
@@ -48,6 +54,8 @@ class GoldenItem(BaseModel):
     category: str
     expected_path: str
     gold_sql: str | None = None
+    key_facts: list[str] = []
+    notes: str | None = None
     author: str = ""
 
 
@@ -61,6 +69,9 @@ class ItemResult(BaseModel):
     seconds: float
     generation_error: str | None = None
     route: str | None = None
+    answer: str | None = None
+    judgement: Judgement | None = None
+    judge_error: str | None = None
 
     @property
     def route_ok(self) -> bool | None:
@@ -68,12 +79,18 @@ class ItemResult(BaseModel):
 
     def row(self) -> dict:
         """Flat dict for the MLflow results table / a DataFrame."""
+        j = self.judgement
         return {
             "id": self.id, "expected_path": self.expected_path, "route": self.route or "",
             "category": self.category, "status": self.comparison.status, "reason": self.comparison.reason,
             "gold_shape": str(self.comparison.gold_shape), "pred_shape": str(self.comparison.pred_shape),
             "seconds": round(self.seconds, 2), "question": self.question, "sql": self.sql or "",
-            "generation_error": self.generation_error or "",
+            "generation_error": self.generation_error or "", "answer": self.answer or "",
+            "answer_score": "" if j is None else round(j.score, 3),
+            "facts_missed": "" if j is None else " | ".join(j.missed()),
+            "judge_reasons": "" if j is None else " | ".join(f"{'OK' if v.met else 'MISS'}: {v.reason}"
+                                                             for v in j.verdicts),
+            "judge_error": self.judge_error or "",
         }
 
 
@@ -83,9 +100,10 @@ def load_golden(path: str | Path) -> tuple[dict, list[GoldenItem]]:
 
 
 def run_eval(system: System, items: list[GoldenItem], con: duckdb.DuckDBPyConnection,
-             workers: int = 4, timeout_s: float = 30.0) -> list[ItemResult]:
+             workers: int = 4, timeout_s: float = 30.0, judge: AnswerJudge | None = None) -> list[ItemResult]:
     """Generate SQL for every item (in parallel: it's LLM-bound), then execute one by one
-    (a DuckDB connection is not shared across threads)."""
+    (a DuckDB connection is not shared across threads), then, if a judge is given, grade every
+    answer against its key_facts (in parallel again)."""
 
     def generate(item: GoldenItem) -> tuple[SystemOutput, str | None, float]:
         start = time.perf_counter()
@@ -105,8 +123,23 @@ def run_eval(system: System, items: list[GoldenItem], con: duckdb.DuckDBPyConnec
         results.append(ItemResult(
             id=item.id, question=item.question, category=item.category,
             expected_path=item.expected_path, sql=out.sql, comparison=comparison,
-            seconds=seconds, generation_error=gen_error, route=out.route,
+            seconds=seconds, generation_error=gen_error, route=out.route, answer=out.answer,
         ))
+
+    if judge is not None:
+        by_id = {i.id: i for i in items}
+
+        def grade(r: ItemResult) -> None:
+            item = by_id[r.id]
+            if not r.answer or not item.key_facts:
+                return
+            try:
+                r.judgement = judge.judge(item.question, r.answer, item.key_facts, item.notes)
+            except Exception as e:  # noqa: BLE001 - a judge failure is recorded, not fatal
+                r.judge_error = f"{type(e).__name__}: {e}"
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(grade, results))
     return results
 
 
@@ -133,6 +166,15 @@ def summarise(results: list[ItemResult]) -> dict[str, float]:
         for path in sorted({r.expected_path for r in routed}):
             rs = [r for r in routed if r.expected_path == path]
             summary[f"routing_accuracy_{path}"] = sum(r.route_ok for r in rs) / len(rs)
+
+    judged = [r for r in results if r.judgement is not None]
+    if judged:
+        summary["answer_quality"] = sum(r.judgement.score for r in judged) / len(judged)
+        summary["answers_fully_correct"] = sum(r.judgement.score == 1.0 for r in judged) / len(judged)
+        summary["n_judged"] = len(judged)
+        for path in sorted({r.expected_path for r in judged}):
+            rs = [r for r in judged if r.expected_path == path]
+            summary[f"answer_quality_{path}"] = sum(r.judgement.score for r in rs) / len(rs)
     return summary
 
 
@@ -148,11 +190,14 @@ def log_to_mlflow(results: list[ItemResult], summary: dict, params: dict) -> Non
 
 
 def format_report(results: list[ItemResult], summary: dict) -> str:
-    lines = [f"{'id':<5} {'path':<10} {'route':<12} {'status':<11} reason"]
+    lines = [f"{'id':<5} {'path':<10} {'route':<12} {'status':<11} {'answer':<7} reason / facts missed"]
     for r in results:
-        reason = r.generation_error or r.comparison.reason
         route = "" if r.route is None else r.route + ("" if r.route_ok else " (X)")
-        lines.append(f"{r.id:<5} {r.expected_path:<10} {route:<12} {r.comparison.status:<11} {reason[:80]}")
+        score = "" if r.judgement is None else f"{r.judgement.score:.2f}"
+        note = r.generation_error or r.judge_error or (
+            "missed: " + "; ".join(r.judgement.missed()) if r.judgement and r.judgement.missed()
+            else r.comparison.reason)
+        lines.append(f"{r.id:<5} {r.expected_path:<10} {route:<12} {r.comparison.status:<11} {score:<7} {note[:90]}")
     lines.append("")
     for k, v in summary.items():
         lines.append(f"{k:<36} {v:.3f}" if isinstance(v, float) else f"{k:<36} {v}")
