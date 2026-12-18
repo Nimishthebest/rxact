@@ -175,7 +175,7 @@ questions:
     JOIN territory_alignment t ON h.territory_id = t.territory_id
     WHERE r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'
     GROUP BY 1 ORDER BY 2 DESC
-  key_facts: [Northeast highest share, South Central lowest]
+  key_facts: [Northeast highest share (about 25%), West lowest (about 12.5%)]
 
 - id: S09
   author: claude
@@ -191,7 +191,7 @@ questions:
     FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
     WHERE r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
     GROUP BY 1 ORDER BY 1
-  key_facts: [12 monthly shares, rising through the year]
+  key_facts: [12 monthly shares, rising overall from about 12% to 17%, with month-to-month dips]
   notes: Shares are not affected by the 4- vs 5-week month problem (both parts scale together).
 
 - id: S10
@@ -445,7 +445,7 @@ questions:
   key_facts:
     - no time period given, so the full data period is used and stated
     - Northstar Health Commercial is the top plan for both
-    - Glucavex leans Commercial, Sitrova is spread across Medicare and Medicaid
+    - Glucavex leans Commercial; Sitrova relies more on Medicare and Medicaid (about 50% of its TRx vs 39% for Glucavex), though Commercial is still its largest channel
     - Glucavex is very low on State Medicaid FFS (not covered there)
     - the phrase "best suited" is interpreted explicitly (for example highest volume for both), not a business recommendation
 
@@ -466,9 +466,9 @@ questions:
     GROUP BY 1 ORDER BY 1
   key_facts:
     - 2026 data covers January to June only
-    - TRx is trending up (about 83 per week in January to 96 in June)
+    - TRx per week rises from about 83 in January to 96 in June, unevenly (lowest in February)
     - flags or normalises 5-week months (January, May)
-  notes: Raw monthly TRx makes January and May look like peaks; per week they are the lowest.
+  notes: Raw monthly TRx makes January and May look like peaks; per week they are among the lowest (February is lowest).
 
 - id: H04
   author: nimish
