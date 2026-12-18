@@ -111,7 +111,8 @@ def test_failing_system_is_recorded_not_raised(diabetes):
 
 # ---- baseline helpers -------------------------------------------------------------------------
 
-@pytest.mark.parametrize("text", ["SELECT 1", "```sql\nSELECT 1;\n```", "Here you go:\n```\nSELECT 1\n```\nDone."])
+@pytest.mark.parametrize("text", ["SELECT 1", "```sql\nSELECT 1;\n```", "Here you go:\n```\nSELECT 1\n```\nDone.",
+                                  "SELECT 1;\n```", "```sql\nSELECT 1"])
 def test_strip_fences(text):
     assert strip_fences(text) == "SELECT 1"
 

@@ -3,6 +3,7 @@
     python scripts/run_eval.py --system baseline                   # model from config (sql_fallback job)
     python scripts/run_eval.py --system baseline --model answer    # a job name or a model id
     python scripts/run_eval.py --system baseline --only S01,S02,H05
+    python scripts/run_eval.py --system semantic                   # LLM -> SemanticQuery -> compiler
     python scripts/run_eval.py --system gold                       # sanity check: gold vs itself = 1.0, no LLM
 
 Then `mlflow ui` and open the "pharma-semantic-sql" experiment to compare runs.
@@ -29,13 +30,30 @@ def build_system(name: str, model_job: str, con, items):
 
         schema = describe_schema(con)
         model = chat_model(model_job)
-        try:  # fail fast on a bad API key / model id instead of logging N identical failures
-            model.invoke("Reply with OK.")
-        except Exception as e:  # noqa: BLE001
-            raise SystemExit(f"model check failed for {model_name(model_job)}: {type(e).__name__}: {e}")
+        _check_model(model, model_name(model_job))
         return (lambda question: generate_sql(question, schema, model)), model_name(model_job)
 
-    raise SystemExit(f"unknown system '{name}' (choose: baseline, gold)")
+    if name == "semantic":
+        from pharmasql.config import chat_model, model_name
+        from pharmasql.llm import SemanticQueryGenerator, describe_data_range
+        from pharmasql.semantic import build_value_index, load_layer
+
+        layer = load_layer(ROOT / "semantic_layers" / "diabetes.yaml")
+        index = build_value_index(con, layer)
+        model = chat_model(model_job)
+        _check_model(model, model_name(model_job))
+        generator = SemanticQueryGenerator(layer, index, model, describe_data_range(con, layer))
+        # cannot_express -> no SQL (the SQL fallback is a later part); scored as no_sql
+        return (lambda question: generator.generate(question).sql), model_name(model_job)
+
+    raise SystemExit(f"unknown system '{name}' (choose: baseline, semantic, gold)")
+
+
+def _check_model(model, name: str) -> None:
+    try:  # fail fast on a bad API key / model id instead of logging N identical failures
+        model.invoke("Reply with OK.")
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(f"model check failed for {name}: {type(e).__name__}: {e}")
 
 
 def git_commit() -> str:
@@ -49,7 +67,8 @@ def git_commit() -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--system", default="baseline")
-    parser.add_argument("--model", default="sql_fallback", help="job name from config/models.yaml, or a model id")
+    parser.add_argument("--model", help="job name from config/models.yaml, or a model id "
+                                        "(default: sql_fallback for baseline, semantic_query for semantic)")
     parser.add_argument("--golden", default=str(ROOT / "evals" / "golden" / "diabetes.yaml"))
     parser.add_argument("--only", help="comma-separated item ids")
     parser.add_argument("--workers", type=int, default=4)
@@ -73,7 +92,8 @@ def main() -> None:
     con = connect()
     load_files(sorted(data_dir.iterdir()), con)
 
-    system, model = build_system(args.system, args.model, con, items)
+    default_job = {"baseline": "sql_fallback", "semantic": "semantic_query"}.get(args.system, "none")
+    system, model = build_system(args.system, args.model or default_job, con, items)
 
     if args.no_mlflow:
         results = run_eval(system, items, con, workers=args.workers)

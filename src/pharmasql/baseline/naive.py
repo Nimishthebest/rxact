@@ -43,7 +43,11 @@ def generate_sql(question: str, schema: str, model) -> str:
 def strip_fences(text: str) -> str:
     """Models often wrap SQL in ```sql ... ``` despite being told not to. Keep only the SQL."""
     match = re.search(r"```(?:sql)?\s*(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
-    sql = match.group(1) if match else text
+    if match:
+        sql = match.group(1)
+    else:  # an unmatched fence at either end, e.g. SQL followed by a stray closing ```
+        sql = re.sub(r"^\s*```(?:sql)?", "", text, flags=re.IGNORECASE)
+        sql = re.sub(r"```\s*$", "", sql)
     return sql.strip().rstrip(";").strip()
 
 

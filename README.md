@@ -13,6 +13,7 @@ pip install -e ".[dev]"
 python scripts/generate_synthetic_data.py              # writes data/sample/{diabetes,immunology}
 pytest -q
 python scripts/run_eval.py --system baseline           # score the naive baseline; needs ANTHROPIC_API_KEY in .env
+python scripts/run_eval.py --system semantic           # score the governed path (LLM -> SemanticQuery -> compiler)
 mlflow ui                                              # compare runs in the "pharma-semantic-sql" experiment
 ```
 
@@ -25,6 +26,7 @@ src/pharmasql/            the application
   semantic/models.py      SemanticLayer: tables, joins, dimensions, measures, metrics
   semantic/query.py       SemanticQuery: what the LLM produces for each question
   semantic/values.py      value index from the data: real values, "did you mean", spelling variants
+  llm/semantic_query.py   question -> SemanticQuery (Haiku, cached prompt, one retry on compiler errors)
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
   compiler/windows.py     time windows: fixed dates, last N, YTD/QTD/MTD, previous period / last year
   baseline/naive.py       schema + question -> LLM -> SQL (no semantic layer); the bar to beat

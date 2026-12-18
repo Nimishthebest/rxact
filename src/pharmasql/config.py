@@ -24,7 +24,10 @@ def model_name(job_or_model: str) -> str:
     return models_config()["jobs"].get(job_or_model, job_or_model)
 
 
-def chat_model(job_or_model: str):
+def chat_model(job_or_model: str, **kwargs):
+    """kwargs go to the chat model, e.g. max_tokens. Thinking tokens count toward max_tokens on
+    current Claude models, so keep it generous rather than tight."""
     from langchain.chat_models import init_chat_model
 
-    return init_chat_model(model_name(job_or_model), model_provider=models_config()["provider"])
+    kwargs.setdefault("max_tokens", 16_000)
+    return init_chat_model(model_name(job_or_model), model_provider=models_config()["provider"], **kwargs)
