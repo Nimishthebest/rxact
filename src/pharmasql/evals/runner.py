@@ -43,6 +43,7 @@ class SystemOutput(BaseModel):
     sql: str | None = None
     route: str | None = None
     answer: str | None = None
+    notes: str | None = None    # anything worth logging per question, e.g. what the analyst did
 
 
 System = Callable[[str], "str | None | SystemOutput"]
@@ -70,6 +71,7 @@ class ItemResult(BaseModel):
     generation_error: str | None = None
     route: str | None = None
     answer: str | None = None
+    notes: str | None = None
     judgement: Judgement | None = None
     judge_error: str | None = None
 
@@ -86,6 +88,7 @@ class ItemResult(BaseModel):
             "gold_shape": str(self.comparison.gold_shape), "pred_shape": str(self.comparison.pred_shape),
             "seconds": round(self.seconds, 2), "question": self.question, "sql": self.sql or "",
             "generation_error": self.generation_error or "", "answer": self.answer or "",
+            "notes": self.notes or "",
             "answer_score": "" if j is None else round(j.score, 3),
             "facts_missed": "" if j is None else " | ".join(j.missed()),
             "judge_reasons": "" if j is None else " | ".join(f"{'OK' if v.met else 'MISS'}: {v.reason}"
@@ -124,6 +127,7 @@ def run_eval(system: System, items: list[GoldenItem], con: duckdb.DuckDBPyConnec
             id=item.id, question=item.question, category=item.category,
             expected_path=item.expected_path, sql=out.sql, comparison=comparison,
             seconds=seconds, generation_error=gen_error, route=out.route, answer=out.answer,
+            notes=out.notes,
         ))
 
     if judge is not None:

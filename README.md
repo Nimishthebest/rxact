@@ -32,8 +32,9 @@ src/pharmasql/            the application
                           clarify / refuse / unsupported), one retry on compiler errors
   llm/answer.py           result table -> plain-English answer (numbers pre-formatted, assumptions stated)
   llm/fallback.py         SQL fallback: Sonnet writes SQL for questions outside the layer (schema + definitions + values)
+  llm/analyst.py          analyst step: code triggers decide when; Sonnet proposes up to 2 follow-up questions
   guardrails.py           hardens DuckDB: no file / network / ATTACH / COPY access, locked against SQL
-  assistant.py            LangGraph pipeline: plan -> run -> answer, or a fixed reply for non-answer routes
+  assistant.py            LangGraph pipeline: plan -> run -> [analyst -> follow_up] -> answer, or a fixed reply
   semantic/issues.py      typed compiler problems (no_join_path, unknown_value) the router decides from
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
   compiler/windows.py     time windows: fixed dates, last N, YTD/QTD/MTD, previous period / last year

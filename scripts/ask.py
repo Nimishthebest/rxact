@@ -2,7 +2,11 @@
 
     python scripts/ask.py "What was Glucavex market share by region in Q2 2026?"
     python scripts/ask.py                     # interactive: type questions, empty line to quit
-    python scripts/ask.py --show-sql "..."    # also print the SemanticQuery and SQL
+    python scripts/ask.py --show-sql "..."    # also print the SemanticQuery and SQL of every part
+    python scripts/ask.py --analyst "..."     # analyst mode on for every question
+
+Analyst mode is off by default. When a question looks like it would benefit (decided by code, not
+a model), the answer ends with a short suggestion; interactively you can rerun it with analyst mode.
 """
 
 from __future__ import annotations
@@ -16,21 +20,25 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def show(answer, show_sql: bool) -> None:
     print(f"\n{answer.text}\n")
-    print(f"[route: {answer.route}]")
+    print(f"[route: {answer.route}]  [{answer.analysis.describe()}]")
     if show_sql:
         for k, part in enumerate(answer.parts, 1):
-            print(f"\n--- Part {k} ({part.source}): {part.question}")
+            label = part.source if part.role == "main" else f"{part.source}, supporting: {part.purpose}"
+            print(f"\n--- Part {k} ({label}): {part.question}")
             if part.query is not None:
                 print(part.query.model_dump_json(exclude_defaults=True, indent=2))
             for a in part.assumptions:
                 print(f"assumption: {a}")
             print(part.sql)
+    if answer.suggestion:
+        print(f"\n{answer.suggestion}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("question", nargs="?")
     parser.add_argument("--show-sql", action="store_true")
+    parser.add_argument("--analyst", action="store_true", help="analyst mode on for every question")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252 and garble dashes
 
@@ -45,13 +53,19 @@ def main() -> None:
         raise SystemExit(f"{data_dir} not found: run scripts/generate_synthetic_data.py first")
     assistant = Assistant.from_files(sorted(data_dir.iterdir()), ROOT / "semantic_layers" / "diabetes.yaml",
                                      chat_model("semantic_query"), chat_model("answer"),
-                                     fallback_model=chat_model("sql_fallback"))
+                                     fallback_model=chat_model("sql_fallback"), analyst_model=chat_model("analyst"))
 
     if args.question:
-        show(assistant.ask(args.question), args.show_sql)
+        answer = assistant.ask(args.question, analyst=args.analyst)
+        show(answer, args.show_sql)
+        if answer.suggestion:
+            print('(To include it: python scripts/ask.py --analyst "your question")')
         return
     while (question := input("question> ").strip()):
-        show(assistant.ask(question), args.show_sql)
+        answer = assistant.ask(question, analyst=args.analyst)
+        show(answer, args.show_sql)
+        if answer.suggestion and input("Run again with analyst mode? [y/N] ").strip().lower() == "y":
+            show(assistant.ask(question, analyst=True), args.show_sql)
 
 
 if __name__ == "__main__":

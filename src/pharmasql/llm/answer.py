@@ -52,6 +52,13 @@ Rules
 - If "Weekly data points per period" is given and the counts differ, periods with more weeks look
   bigger: say so before calling such a period a peak or dip. If it is not given, do not mention
   weeks at all, and never guess how many weeks a period has.
+- Columns ending in _per_week are each period's total divided by its weekly data points: when
+  periods have different numbers of weeks, describe the trend with them, not with the totals.
+- A "Change check" line counts rises and falls over ALL rows: use it for statements such as
+  "TRx rose in all 20 territories".
+- "Supporting analysis" sections were fetched automatically to add context (shares, mix, rates,
+  formulary access). Answer the question directly first, then use them for at most two points,
+  saying what each shows. Never let them replace the direct answer.
 - Do not guess causes or give recommendations unless the question asks for them.
 - Plain text, no headings, no tables. Keep it under 150 words (up to 220 when listing every row)."""
 
@@ -131,7 +138,23 @@ def format_table(result: QueryResult, query: SemanticQuery | None, layer: Semant
         lines.append(f"(Shortened for length: the first {max_rows} of {len(rows)} rows are listed. The summary "
                      f"below covers every row: describe the whole result from it, and do not mention the shortening.)")
         lines.append(summarise_rows(result, percent))
+    if check := change_check(result, query):
+        lines.append(check)
     return "\n".join(lines)
+
+
+def change_check(result: QueryResult, query: SemanticQuery | None) -> str | None:
+    """'(Change check over all 20 rows: trx_change rose in 20, fell in 0, unchanged in 0.)'
+    Counted in code over every row, so 'grew in all 20 territories' is a fact, not a guess."""
+    if query is None or not (query.time and query.time.compare_to) or len(result.rows) < 2:
+        return None
+    checks = []
+    for i, col in enumerate(result.columns):
+        if col.endswith("_change"):
+            values = [r[i] for r in result.rows if r[i] is not None]
+            up, down = sum(v > 0 for v in values), sum(v < 0 for v in values)
+            checks.append(f"{col} rose in {up}, fell in {down}, unchanged in {len(values) - up - down}")
+    return f"(Change check over all {len(result.rows)} rows: {'; '.join(checks)}.)" if checks else None
 
 
 def ranked_rows(result: QueryResult, query: SemanticQuery | None) -> tuple[list[tuple], str | None]:
@@ -174,10 +197,14 @@ class Section:
     result: QueryResult
     period_weeks: dict[str, int] | None = None
     assumptions: list[str] = field(default_factory=list)   # fallback: choices the SQL writer made
+    role: str = "main"                   # "supporting": fetched by the analyst step, not asked by the user
+    purpose: str | None = None           # supporting: what it adds, e.g. "shows mix, not just size"
 
 
 FALLBACK_NOTE = ("Note: this question is outside the standard metrics, so the numbers come from SQL written "
                  "by the model rather than from the governed definitions. Check the assumptions above.")
+SUPPORTING_FALLBACK_NOTE = ("Note: the main answer uses the standard metrics; some supporting context comes from "
+                            "SQL written by the model rather than from the governed definitions.")
 
 
 def empty_answer(description: str) -> str:
@@ -203,18 +230,29 @@ def _section_text(s: Section, layer: SemanticLayer, data_range: str) -> str:
 
 
 def write_answer(question: str, sections: list[Section], layer: SemanticLayer, data_range: str, model) -> str:
-    """One section = a normal question. Several = a decomposed question: one combined answer.
+    """One main section = a normal question. Several = a decomposed question: one combined answer.
+    Supporting sections (from the analyst step) are added after the main ones, clearly labelled.
     If any section came from the SQL fallback, a fixed note says so (added by code, not the model)."""
-    note = f"\n\n{FALLBACK_NOTE}" if any(s.query is None for s in sections) else ""
-    if all(not s.result.rows for s in sections):
-        return empty_answer("\n".join(_interpretation(s, layer, data_range) for s in sections)) + note
-    if len(sections) == 1:
-        body = _section_text(sections[0], layer, data_range)
+    mains = [s for s in sections if s.role == "main"]
+    supports = [s for s in sections if s.role != "main" and s.result.rows]
+    if any(s.query is None for s in mains):
+        note = f"\n\n{FALLBACK_NOTE}"
+    elif any(s.query is None for s in supports):
+        note = f"\n\n{SUPPORTING_FALLBACK_NOTE}"
     else:
-        body = (f"The question was split into {len(sections)} parts. Answer each part briefly, then answer "
+        note = ""
+    if all(not s.result.rows for s in mains):
+        return empty_answer("\n".join(_interpretation(s, layer, data_range) for s in mains)) + note
+    if len(mains) == 1:
+        body = _section_text(mains[0], layer, data_range)
+    else:
+        body = (f"The question was split into {len(mains)} parts. Answer each part briefly, then answer "
                 f"the overall question from them (up to 200 words in total).\n\n" + "\n\n".join(
                     f"### Part {k}: {s.question}\n{_section_text(s, layer, data_range)}"
-                    for k, s in enumerate(sections, 1)))
+                    for k, s in enumerate(mains, 1)))
+    for s in supports:
+        body += (f"\n\n### Supporting analysis (fetched automatically, not asked by the user): "
+                 f"{s.purpose or s.question}\nQuestion it answers: {s.question}\n{_section_text(s, layer, data_range)}")
     prompt = f"Question: {question}\n\nData coverage: {data_range}\n\n{body}"
     reply = model.invoke([SystemMessage(SYSTEM), HumanMessage(prompt)])
     return reply.text.strip() + note

@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build_system(name: str, model_job: str, con, items, votes: int = 3):
+def build_system(name: str, model_job: str, con, items, votes: int = 3, analyst: bool = False):
     if name == "gold":
         by_question = {i.question: i.gold_sql for i in items}
         return by_question.get, "none"
@@ -86,17 +86,20 @@ def build_system(name: str, model_job: str, con, items, votes: int = 3):
         from pharmasql.evals import SystemOutput
         from pharmasql.semantic import load_layer
 
-        models = {job: chat_model(job) for job in ("answer", "sql_fallback")}
+        models = {job: chat_model(job) for job in ("answer", "sql_fallback", "analyst")}
         models["query"] = chat_model(model_job)
         for job, m in models.items():
             _check_model(m, model_name(model_job if job == "query" else job))
         assistant = Assistant(con, load_layer(ROOT / "semantic_layers" / "diabetes.yaml"), models["query"],
-                              models["answer"], fallback_model=models["sql_fallback"], votes=votes)
+                              models["answer"], fallback_model=models["sql_fallback"], votes=votes,
+                              analyst_model=models.get("analyst"))
 
         def system(question: str) -> SystemOutput:
-            ans = assistant.ask(question)
-            sql = ans.parts[0].sql if len(ans.parts) == 1 else None
-            return SystemOutput(sql=sql, route=ans.route, answer=ans.text)
+            ans = assistant.ask(question, analyst=analyst)  # off: suggestions are still recorded in notes
+            # the main part's SQL is scored; supporting parts from the analyst are not
+            sql = next((p.sql for p in ans.parts if p.role == "main"), None) \
+                if sum(p.role == "main" for p in ans.parts) == 1 else None
+            return SystemOutput(sql=sql, route=ans.route, answer=ans.text, notes=ans.analysis.describe())
         return system, f"{model_name(model_job)}+{model_name('answer')}+{model_name('sql_fallback')}"
 
     raise SystemExit(f"unknown system '{name}' (choose: baseline, semantic, full, assistant, gold)")
@@ -126,6 +129,7 @@ def main() -> None:
     parser.add_argument("--only", help="comma-separated item ids")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--votes", type=int, default=3, help="plans per question; the majority route wins")
+    parser.add_argument("--analyst", action="store_true", help="assistant system: analyst mode on for every question")
     parser.add_argument("--no-mlflow", action="store_true", help="print the report only")
     parser.add_argument("--judge", default="judge", help="job or model id grading answers (assistant system)")
     parser.add_argument("--no-judge", action="store_true", help="skip grading answers")
@@ -153,7 +157,7 @@ def main() -> None:
 
     default_job = {"baseline": "sql_fallback", "semantic": "semantic_query",
                    "full": "semantic_query", "assistant": "semantic_query"}.get(args.system, "none")
-    system, model = build_system(args.system, args.model or default_job, con, items, args.votes)
+    system, model = build_system(args.system, args.model or default_job, con, items, args.votes, args.analyst)
 
     judge, judge_name = None, "none"
     if args.system == "assistant" and not args.no_judge:  # only this system returns answer text
@@ -176,7 +180,8 @@ def main() -> None:
     with mlflow.start_run(run_name=f"{args.system}-{model}") as run:
         results = run_eval(system, items, con, workers=args.workers, judge=judge)
         summary = summarise(results)
-        params = {"system": args.system, "model": model, "votes": args.votes, "judge": judge_name, "dataset": golden["dataset"],
+        params = {"system": args.system, "model": model, "votes": args.votes, "judge": judge_name,
+                  "analyst": args.system == "assistant" and args.analyst, "dataset": golden["dataset"],
                   "golden": Path(args.golden).name, "n_items": len(items), "git_commit": git_commit()}
         log_to_mlflow(results, summary, params)
     print(format_report(results, summary))
