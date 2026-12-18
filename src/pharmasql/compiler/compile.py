@@ -33,6 +33,7 @@ import networkx as nx
 import sqlglot
 from sqlglot import exp
 
+from pharmasql.semantic.issues import Issue, as_issue
 from pharmasql.semantic.models import Dimension, Filter, Measure, Metric, SemanticLayer
 from pharmasql.semantic.query import SemanticQuery
 from pharmasql.semantic.values import ValueIndex, resolve_query_values
@@ -44,16 +45,19 @@ PREV = "__prev"  # suffix for previous-period columns inside the CTEs
 
 
 class CompileError(ValueError):
-    def __init__(self, errors: list[str]):
-        self.errors = errors
-        super().__init__("cannot compile query:\n  - " + "\n  - ".join(errors))
+    """issues: typed problems (the router decides from their codes); errors: their messages."""
+
+    def __init__(self, problems: list[str | Issue]):
+        self.issues = [as_issue(p) for p in problems]
+        self.errors = [i.message for i in self.issues]
+        super().__init__("cannot compile query:\n  - " + "\n  - ".join(self.errors))
 
 
 def compile_query(query: SemanticQuery, layer: SemanticLayer, pretty: bool = True,
                   values: ValueIndex | None = None) -> str:
     """values: the dataset's ValueIndex. When given, filter values are checked against (and
     respelled to match) the real data instead of the YAML's sample_values."""
-    value_errors: list[str] = []
+    value_errors: list[Issue] = []
     if values is not None and not query.cannot_express:
         query, value_errors = resolve_query_values(query, values)
     return _Compiler(query, layer, check_values=values is None, value_errors=value_errors).compile(pretty)
@@ -99,7 +103,7 @@ def _between(col: str, window: Window) -> str:
 
 class _Compiler:
     def __init__(self, query: SemanticQuery, layer: SemanticLayer, check_values: bool = True,
-                 value_errors: list[str] | None = None):
+                 value_errors: list[Issue] | None = None):
         self.query = query
         self.layer = layer
         self.check_values = check_values
@@ -135,7 +139,8 @@ class _Compiler:
         q_ = self.query
         if q_.cannot_express:
             raise CompileError([f"query marked cannot_express: {q_.reason}"])
-        errors = q_.validate_against(self.layer, check_values=self.check_values) + self.value_errors
+        errors: list[str | Issue] = [*q_.validate_against(self.layer, check_values=self.check_values),
+                                     *self.value_errors]
         if self.compare and self.grain:
             errors.append("compare_to cannot be combined with a time grain; "
                           "ask for the trend (grain) or the comparison (compare_to), not both")
@@ -154,7 +159,7 @@ class _Compiler:
             try:
                 ctes.append((f"{fact}_agg", self.fact_cte(fact, metrics, current, previous)))
             except CompileError as e:
-                errors += e.errors
+                errors += e.issues
         if errors:
             raise CompileError(errors)
 
@@ -169,7 +174,7 @@ class _Compiler:
 
     def fact_cte(self, fact: str, metrics: list[Metric], current: Window | None, previous: Window | None) -> str:
         table = self.layer.table(fact)
-        errors: list[str] = []
+        errors: list[str | Issue] = []
 
         # tables to join: every dimension used by the query or by these metrics' own filters
         dims_used = list(self.query.dimensions) + [f.dimension for f in self.query.filters]
@@ -217,7 +222,7 @@ class _Compiler:
             lines.append("GROUP BY " + ", ".join(map(str, group)))
         return "\n".join(lines)
 
-    def join_clauses(self, fact: str, dims: list[Dimension], errors: list[str]) -> list[str]:
+    def join_clauses(self, fact: str, dims: list[Dimension], errors: list[str | Issue]) -> list[str]:
         edges: list[tuple[str, str]] = []
         for dim in dims:
             if dim.table == fact:
@@ -225,8 +230,9 @@ class _Compiler:
             try:
                 paths = list(nx.all_shortest_paths(self.graph, fact, dim.table))
             except nx.NetworkXNoPath:
-                errors.append(f"dimension '{dim.name}' (table {dim.table}) cannot be used with metrics "
-                              f"from '{fact}': there is no join path between them")
+                errors.append(Issue(code="no_join_path", dimension=dim.name, table=fact, message=(
+                    f"dimension '{dim.name}' (table {dim.table}) cannot be used with metrics "
+                    f"from '{fact}': there is no join path between them")))
                 continue
             if len(paths) > 1:
                 errors.append(f"ambiguous join from '{fact}' to '{dim.table}': {paths}")

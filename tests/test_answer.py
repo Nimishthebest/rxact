@@ -1,6 +1,6 @@
-"""The answer step, with scripted stand-in models (no API calls): numbers are formatted before the
-model sees them, empty results never reach the model, week counts come from the data, and the
-Assistant reports every outcome without crashing."""
+"""The answer step and the LangGraph pipeline, with scripted stand-in models (no API calls):
+numbers are formatted before the model sees them, empty results never reach the model, week counts
+come from the data, decomposed questions get one combined answer, and every route ends in an Answer."""
 
 import datetime as dt
 from pathlib import Path
@@ -10,7 +10,8 @@ from langchain_core.messages import AIMessage
 
 from pharmasql.assistant import Assistant
 from pharmasql.evals import QueryResult
-from pharmasql.llm.answer import describe_query, format_table, format_value, write_answer
+from pharmasql.llm import Interpretation
+from pharmasql.llm.answer import Section, describe_query, format_table, format_value, write_answer
 from pharmasql.semantic import SemanticQuery, load_layer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,8 +30,8 @@ class Scripted:
     def invoke(self, messages):
         self.calls.append(messages)
         answer = self.answers.pop(0)
-        if isinstance(answer, dict):  # a SemanticQuery for the query model
-            return {"raw": AIMessage(content=str(answer)), "parsed": SemanticQuery.model_validate(answer),
+        if isinstance(answer, dict):  # an Interpretation for the planner
+            return {"raw": AIMessage(content=str(answer)), "parsed": Interpretation.model_validate(answer),
                     "parsing_error": None}
         return AIMessage(content=answer)
 
@@ -42,6 +43,10 @@ def layer():
 
 def sq(**kw):
     return SemanticQuery.model_validate(kw)
+
+
+def one(query: dict) -> dict:
+    return {"parts": [{"question": "q", "query": query}]}
 
 
 # ---- formatting -------------------------------------------------------------------------------
@@ -85,7 +90,8 @@ def test_interpretation_states_window_and_comparison(layer):
 
 def test_empty_result_never_reaches_the_model(layer):
     model = Scripted([])
-    text = write_answer("q", sq(metrics=["trx"]), QueryResult(columns=["trx"], rows=[]), layer, RANGE, model)
+    section = Section("q", sq(metrics=["trx"]), QueryResult(columns=["trx"], rows=[]))
+    text = write_answer("q", [section], layer, RANGE, model)
     assert text.startswith("No data matched") and model.calls == []
 
 
@@ -93,40 +99,68 @@ def test_prompt_carries_formatted_numbers_and_week_counts(layer):
     model = Scripted(["Share was 20.0%."])
     query = sq(metrics=["market_share"], time={"grain": "month"})
     result = QueryResult(columns=["metric_time", "market_share"], rows=[(dt.date(2026, 1, 1), 0.2)])
-    text = write_answer("share by month?", query, result, layer, RANGE, model, period_weeks={"2026-01": 5})
+    text = write_answer("share by month?", [Section("q", query, result, {"2026-01": 5})], layer, RANGE, model)
     prompt = model.calls[0][1].content
     assert text == "Share was 20.0%."
     assert "2026-01-01 | 20.0%" in prompt and "Weekly data points per period: 2026-01: 5" in prompt
 
 
-# ---- the whole governed path ------------------------------------------------------------------
+def test_several_parts_go_into_one_prompt(layer):
+    model = Scripted(["Both answered."])
+    a = Section("Commercial top 5", sq(metrics=["trx"]), QueryResult(columns=["trx"], rows=[(100,)]))
+    b = Section("Medicare top 5", sq(metrics=["trx"]), QueryResult(columns=["trx"], rows=[]))
+    write_answer("both?", [a, b], layer, RANGE, model)
+    prompt = model.calls[0][1].content
+    assert "split into 2 parts" in prompt and "### Part 1: Commercial top 5" in prompt
+    assert "### Part 2: Medicare top 5" in prompt and "Result: no data matched." in prompt
+
+
+# ---- the LangGraph pipeline: every route ends in an Answer -----------------------------------
 
 @pytest.fixture
 def assistant_with(diabetes, layer):
     con, _ = diabetes
 
-    def make(query_answers, text_answers=()):
-        return Assistant(con, layer, Scripted(query_answers), Scripted(list(text_answers)))
+    def make(plans, texts=()):
+        return Assistant(con, layer, Scripted(plans), Scripted(list(texts)))
     return make
 
 
-def test_answered(assistant_with):
-    a = assistant_with([{"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Glucavex"}]}],
+def test_semantic_route_is_answered(assistant_with):
+    a = assistant_with([one({"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Glucavex"}]})],
                        ["Glucavex TRx was high."])
     ans = a.ask("Glucavex TRx?")
-    assert ans.status == "answered" and ans.text == "Glucavex TRx was high."
-    assert ans.sql and ans.result.rows[0][0] > 0
+    assert (ans.route, ans.status, ans.text) == ("semantic", "answered", "Glucavex TRx was high.")
+    assert len(ans.parts) == 1 and ans.parts[0].result.rows[0][0] > 0
 
 
-def test_cannot_express_is_reported(assistant_with):
-    ans = assistant_with([{"cannot_express": True, "reason": "no adherence data"}]).ask("Adherence?")
-    assert ans.status == "cannot_express" and "no adherence data" in ans.text and ans.sql is None
+def test_decompose_route_runs_every_part(assistant_with):
+    plans = [{"parts": [{"question": "TRx", "query": {"metrics": ["trx"]}},
+                        {"question": "Calls", "query": {"metrics": ["calls"]}}]}]
+    ans = assistant_with(plans, ["Two parts."]).ask("TRx, and separately calls?")
+    assert ans.route == "decompose" and ans.status == "answered"
+    assert [p.question for p in ans.parts] == ["TRx", "Calls"] and all(p.result.rows for p in ans.parts)
 
 
-def test_failed_generation_is_reported(assistant_with):
-    bad = {"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Ozempic"}]}
-    ans = assistant_with([bad, bad]).ask("Ozempic TRx?")
-    assert ans.status == "failed" and "does not exist" in ans.text and len(ans.errors) == 2
+@pytest.mark.parametrize("plan, route, phrase", [
+    (one({"metrics": ["calls"], "filters": [{"dimension": "dispensing_channel", "value": "Retail"}]}),
+     "clarify", "can't be applied to Calls"),
+    (one({"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Ozempic"}]}),
+     "refuse", "'Ozempic' does not appear"),
+    ({"cannot_express": True, "category": "not_in_data", "reason": "no adherence data"}, "refuse", "no adherence data"),
+    ({"cannot_express": True, "category": "unsupported", "reason": "formulary"}, "unsupported", "not supported yet"),
+])
+def test_non_answer_routes_never_call_the_answer_model(assistant_with, plan, route, phrase):
+    a = assistant_with([plan])
+    ans = a.ask("q")
+    assert ans.route == route and ans.status == route and phrase in ans.text
+    assert ans.parts == [] and a.answer_model.calls == []
+
+
+def test_failed_route(assistant_with):
+    bad = one({"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Glucavx"}]})
+    ans = assistant_with([bad, bad]).ask("Glucavx TRx?")
+    assert ans.route == "failed" and ans.status == "failed" and len(ans.errors) == 2
 
 
 def test_week_counts_come_from_the_data(assistant_with):

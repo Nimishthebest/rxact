@@ -16,12 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def show(answer, show_sql: bool) -> None:
     print(f"\n{answer.text}\n")
-    if show_sql and answer.query is not None:
-        print("--- SemanticQuery\n" + answer.query.model_dump_json(exclude_defaults=True, indent=2))
-    if show_sql and answer.sql:
-        print("--- SQL\n" + answer.sql)
-    if answer.status != "answered":
-        print(f"[{answer.status}]")
+    print(f"[route: {answer.route}]")
+    if show_sql:
+        for k, part in enumerate(answer.parts, 1):
+            print(f"\n--- Part {k}: {part.question}")
+            print(part.query.model_dump_json(exclude_defaults=True, indent=2))
+            print(part.sql)
 
 
 def main() -> None:

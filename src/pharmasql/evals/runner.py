@@ -9,7 +9,9 @@ Scores
 - execution_accuracy        share of items WITH gold SQL whose result matches (see compare.py)
 - execution_accuracy_<path> the same, split by expected_path (semantic / fallback / clarify / ...)
 - error_rate                share whose SQL failed to run or was not a read-only query
-Items without gold SQL (refuse) are listed but not scored here; the answer judge handles them later.
+- routing_accuracy          (systems that report a route) share whose route matches expected_path;
+  routing_accuracy_<path>   also split by expected_path. The "unsupported" route counts as "fallback".
+Items without gold SQL (refuse) are listed but not scored for SQL; routing still scores them.
 For clarify / decompose items the gold SQL is the *primary reading*, so a miss there is softer.
 """
 
@@ -26,7 +28,18 @@ from pydantic import BaseModel
 
 from .compare import Comparison, evaluate_sql
 
-System = Callable[[str], str]
+ROUTE_TO_PATH = {"semantic": "semantic", "decompose": "decompose", "clarify": "clarify",
+                 "refuse": "refuse", "unsupported": "fallback", "failed": "failed"}
+
+
+class SystemOutput(BaseModel):
+    """What a system may return instead of a bare SQL string: the SQL plus the route it chose."""
+
+    sql: str | None = None
+    route: str | None = None
+
+
+System = Callable[[str], "str | None | SystemOutput"]
 
 
 class GoldenItem(BaseModel):
@@ -47,12 +60,17 @@ class ItemResult(BaseModel):
     comparison: Comparison
     seconds: float
     generation_error: str | None = None
+    route: str | None = None
+
+    @property
+    def route_ok(self) -> bool | None:
+        return None if self.route is None else ROUTE_TO_PATH.get(self.route) == self.expected_path
 
     def row(self) -> dict:
         """Flat dict for the MLflow results table / a DataFrame."""
         return {
-            "id": self.id, "expected_path": self.expected_path, "category": self.category,
-            "status": self.comparison.status, "reason": self.comparison.reason,
+            "id": self.id, "expected_path": self.expected_path, "route": self.route or "",
+            "category": self.category, "status": self.comparison.status, "reason": self.comparison.reason,
             "gold_shape": str(self.comparison.gold_shape), "pred_shape": str(self.comparison.pred_shape),
             "seconds": round(self.seconds, 2), "question": self.question, "sql": self.sql or "",
             "generation_error": self.generation_error or "",
@@ -69,23 +87,25 @@ def run_eval(system: System, items: list[GoldenItem], con: duckdb.DuckDBPyConnec
     """Generate SQL for every item (in parallel: it's LLM-bound), then execute one by one
     (a DuckDB connection is not shared across threads)."""
 
-    def generate(item: GoldenItem) -> tuple[str | None, str | None, float]:
+    def generate(item: GoldenItem) -> tuple[SystemOutput, str | None, float]:
         start = time.perf_counter()
         try:
-            return system(item.question), None, time.perf_counter() - start
+            out = system(item.question)
+            out = out if isinstance(out, SystemOutput) else SystemOutput(sql=out)
+            return out, None, time.perf_counter() - start
         except Exception as e:  # noqa: BLE001 - an API failure is a result, not a crash
-            return None, f"{type(e).__name__}: {e}", time.perf_counter() - start
+            return SystemOutput(), f"{type(e).__name__}: {e}", time.perf_counter() - start
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         generated = list(pool.map(generate, items))
 
     results = []
-    for item, (sql, gen_error, seconds) in zip(items, generated):
-        comparison = evaluate_sql(con, sql, item.gold_sql, timeout_s)
+    for item, (out, gen_error, seconds) in zip(items, generated):
+        comparison = evaluate_sql(con, out.sql, item.gold_sql, timeout_s)
         results.append(ItemResult(
             id=item.id, question=item.question, category=item.category,
-            expected_path=item.expected_path, sql=sql, comparison=comparison,
-            seconds=seconds, generation_error=gen_error,
+            expected_path=item.expected_path, sql=out.sql, comparison=comparison,
+            seconds=seconds, generation_error=gen_error, route=out.route,
         ))
     return results
 
@@ -106,6 +126,13 @@ def summarise(results: list[ItemResult]) -> dict[str, float]:
     }
     for path in sorted({r.expected_path for r in scored}):
         summary[f"execution_accuracy_{path}"] = accuracy([r for r in scored if r.expected_path == path])
+
+    routed = [r for r in results if r.route is not None]
+    if routed:
+        summary["routing_accuracy"] = sum(r.route_ok for r in routed) / len(routed)
+        for path in sorted({r.expected_path for r in routed}):
+            rs = [r for r in routed if r.expected_path == path]
+            summary[f"routing_accuracy_{path}"] = sum(r.route_ok for r in rs) / len(rs)
     return summary
 
 
@@ -121,10 +148,11 @@ def log_to_mlflow(results: list[ItemResult], summary: dict, params: dict) -> Non
 
 
 def format_report(results: list[ItemResult], summary: dict) -> str:
-    lines = [f"{'id':<5} {'path':<10} {'status':<11} reason"]
+    lines = [f"{'id':<5} {'path':<10} {'route':<12} {'status':<11} reason"]
     for r in results:
         reason = r.generation_error or r.comparison.reason
-        lines.append(f"{r.id:<5} {r.expected_path:<10} {r.comparison.status:<11} {reason[:90]}")
+        route = "" if r.route is None else r.route + ("" if r.route_ok else " (X)")
+        lines.append(f"{r.id:<5} {r.expected_path:<10} {route:<12} {r.comparison.status:<11} {reason[:80]}")
     lines.append("")
     for k, v in summary.items():
         lines.append(f"{k:<36} {v:.3f}" if isinstance(v, float) else f"{k:<36} {v}")

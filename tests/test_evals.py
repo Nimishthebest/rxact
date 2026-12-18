@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from pharmasql.baseline.naive import describe_schema, strip_fences
-from pharmasql.evals import (QueryResult, check_read_only, compare_results, evaluate_sql, load_golden,
+from pharmasql.evals import (QueryResult, SystemOutput, check_read_only, compare_results, evaluate_sql, load_golden,
                              run_eval, summarise)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,6 +107,24 @@ def test_failing_system_is_recorded_not_raised(diabetes):
 
     results = run_eval(broken, items[:3], con, workers=1)
     assert all(r.comparison.status == "no_sql" and "API down" in r.generation_error for r in results)
+
+
+def test_routes_are_scored_against_expected_path(diabetes):
+    con, _ = diabetes
+    _, items = load_golden(ROOT / "evals" / "golden" / "diabetes.yaml")
+    expected = {"semantic": "semantic", "decompose": "decompose", "clarify": "clarify",
+                "refuse": "refuse", "fallback": "unsupported"}
+    by_id = {i.id: i for i in items}
+
+    def router(question):  # right for every item except S01, which it sends to "refuse"
+        item = next(i for i in items if i.question == question)
+        route = "refuse" if item.id == "S01" else expected[item.expected_path]
+        return SystemOutput(sql=item.gold_sql if route == "semantic" else None, route=route)
+
+    summary = summarise(run_eval(router, items, con, workers=2))
+    assert summary["routing_accuracy"] == pytest.approx((len(items) - 1) / len(items))
+    assert summary["routing_accuracy_refuse"] == 1.0 and summary["routing_accuracy_fallback"] == 1.0
+    assert summary["routing_accuracy_semantic"] < 1.0 and by_id["S01"].expected_path == "semantic"
 
 
 # ---- baseline helpers -------------------------------------------------------------------------

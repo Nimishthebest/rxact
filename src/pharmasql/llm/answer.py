@@ -1,6 +1,6 @@
 """Write the final answer: question + interpretation + result table -> a short plain-English answer.
 
-What goes in:   the question, the SemanticQuery that was run, the result table, the semantic layer
+What goes in:   the question and one Section per part (its query + result table), the semantic layer
 What comes out: answer text
 Who calls it:   Assistant.ask() (and later the LangGraph pipeline)
 
@@ -15,6 +15,7 @@ Rules that keep the answer honest:
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
 from decimal import Decimal
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -113,20 +114,43 @@ def format_table(result: QueryResult, query: SemanticQuery, layer: SemanticLayer
     return "\n".join(lines)
 
 
+@dataclass
+class Section:
+    """One answered part: its question, the query that ran and the result table.
+    period_weeks: weekly data points per period ('2026-01': 5), given when a monthly/quarterly
+    trend is built from weekly data, so the model can flag uneven periods without guessing."""
+
+    question: str
+    query: SemanticQuery
+    result: QueryResult
+    period_weeks: dict[str, int] | None = None
+
+
 def empty_answer(description: str) -> str:
     return "No data matched this question.\n" + description
 
 
-def write_answer(question: str, query: SemanticQuery, result: QueryResult, layer: SemanticLayer,
-                 data_range: str, model, period_weeks: dict[str, int] | None = None) -> str:
-    """period_weeks: weekly data points per period ('2026-01': 5), given when a monthly/quarterly
-    trend is built from weekly data, so the model can flag uneven periods without guessing."""
-    description = describe_query(query, layer, data_range)
-    if not result.rows:
-        return empty_answer(description)
-    prompt = (f"Question: {question}\n\nInterpretation:\n{description}\n\nData coverage: {data_range}\n\n"
-              f"Result table ({len(result.rows)} rows):\n{format_table(result, query, layer)}")
-    if period_weeks:
-        prompt += "\n\nWeekly data points per period: " + ", ".join(f"{p}: {n}" for p, n in period_weeks.items())
+def _section_text(s: Section, layer: SemanticLayer, data_range: str) -> str:
+    text = f"Interpretation:\n{describe_query(s.query, layer, data_range)}\n\n"
+    if not s.result.rows:
+        return text + "Result: no data matched."
+    text += f"Result table ({len(s.result.rows)} rows):\n{format_table(s.result, s.query, layer)}"
+    if s.period_weeks:
+        text += "\n\nWeekly data points per period: " + ", ".join(f"{p}: {n}" for p, n in s.period_weeks.items())
+    return text
+
+
+def write_answer(question: str, sections: list[Section], layer: SemanticLayer, data_range: str, model) -> str:
+    """One section = a normal question. Several = a decomposed question: one combined answer."""
+    if all(not s.result.rows for s in sections):
+        return empty_answer("\n".join(describe_query(s.query, layer, data_range) for s in sections))
+    if len(sections) == 1:
+        body = _section_text(sections[0], layer, data_range)
+    else:
+        body = (f"The question was split into {len(sections)} parts. Answer each part briefly, then answer "
+                f"the overall question from them (up to 200 words in total).\n\n" + "\n\n".join(
+                    f"### Part {k}: {s.question}\n{_section_text(s, layer, data_range)}"
+                    for k, s in enumerate(sections, 1)))
+    prompt = f"Question: {question}\n\nData coverage: {data_range}\n\n{body}"
     reply = model.invoke([SystemMessage(SYSTEM), HumanMessage(prompt)])
     return reply.text.strip()

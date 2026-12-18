@@ -32,6 +32,7 @@ from typing import Literal
 import duckdb
 from pydantic import BaseModel
 
+from .issues import Issue
 from .models import Dimension, SemanticLayer
 from .query import SemanticQuery
 
@@ -231,10 +232,10 @@ def build_value_index(con: duckdb.DuckDBPyConnection, layer: SemanticLayer,
     return ValueIndex(dimensions=dims, aliases=aliases)
 
 
-def resolve_query_values(query: SemanticQuery, index: ValueIndex) -> tuple[SemanticQuery, list[str]]:
-    """Replace filter values with their exact spelling in the data. Returns (query, errors);
-    errors say what was not found and suggest close matches, so the LLM can retry."""
-    errors: list[str] = []
+def resolve_query_values(query: SemanticQuery, index: ValueIndex) -> tuple[SemanticQuery, list[Issue]]:
+    """Replace filter values with their exact spelling in the data. Returns (query, issues);
+    issues say what was not found and suggest close matches, so the LLM can retry."""
+    errors: list[Issue] = []
     filters = []
     for f in query.filters:
         if f.dimension not in index.dimensions or f.op not in ("=", "!=", "in", "not in") or f.value is None:
@@ -251,9 +252,12 @@ def resolve_query_values(query: SemanticQuery, index: ValueIndex) -> tuple[Seman
                 resolved.append(v)  # index is incomplete for this column: let the database decide
             else:
                 did_you_mean = index.suggest(f.dimension, str(v))
+                known = index.values(f.dimension) if entry.distinct <= PROMPT_MAX_VALUES else []
                 hint = (f" Did you mean: {', '.join(did_you_mean)}?" if did_you_mean else
-                        f" Known values: {index.values(f.dimension)}" if entry.distinct <= PROMPT_MAX_VALUES else "")
-                errors.append(f"value '{v}' does not exist in '{f.dimension}'.{hint}")
+                        f" Known values: {known}" if known else "")
+                errors.append(Issue(code="unknown_value", message=f"value '{v}' does not exist in '{f.dimension}'.{hint}",
+                                    dimension=f.dimension, value=str(v), suggestions=did_you_mean,
+                                    known_values=known))
         filters.append(f.model_copy(update={"value": resolved if isinstance(f.value, list) else resolved[0]
                                             if resolved else f.value}))
     return query.model_copy(update={"filters": filters}), errors

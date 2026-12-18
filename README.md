@@ -27,9 +27,11 @@ src/pharmasql/            the application
   semantic/models.py      SemanticLayer: tables, joins, dimensions, measures, metrics
   semantic/query.py       SemanticQuery: what the LLM produces for each question
   semantic/values.py      value index from the data: real values, "did you mean", spelling variants
-  llm/semantic_query.py   question -> SemanticQuery (Haiku, cached prompt, one retry on compiler errors)
+  llm/semantic_query.py   question -> Plan: Haiku interprets, code compiles and routes (semantic / decompose /
+                          clarify / refuse / unsupported), one retry on compiler errors
   llm/answer.py           result table -> plain-English answer (numbers pre-formatted, assumptions stated)
-  assistant.py            question -> answer, end to end (governed path)
+  assistant.py            LangGraph pipeline: plan -> run -> answer, or a fixed reply for non-answer routes
+  semantic/issues.py      typed compiler problems (no_join_path, unknown_value) the router decides from
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
   compiler/windows.py     time windows: fixed dates, last N, YTD/QTD/MTD, previous period / last year
   baseline/naive.py       schema + question -> LLM -> SQL (no semantic layer); the bar to beat

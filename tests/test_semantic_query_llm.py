@@ -1,32 +1,33 @@
-"""The question -> SemanticQuery step, with a scripted stand-in model (no API calls, no cost):
-retry on compiler errors, stop on cannot_express, give up after the retry, stable cached prompt."""
+"""The planner (question -> Plan), with a scripted stand-in model (no API calls, no cost).
+The LLM's Interpretation is scripted; what is tested is OUR code: compiling, retrying, and the
+routing rules (which route follows from which LLM output or compiler issue)."""
 
 from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from pharmasql.llm import GenerationFailed, SemanticQueryGenerator, build_system_prompt, describe_data_range
-from pharmasql.semantic import SemanticQuery, build_value_index, load_layer
+from pharmasql.llm import Interpretation, SemanticQueryGenerator, build_system_prompt, describe_data_range
+from pharmasql.semantic import build_value_index, load_layer
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ScriptedModel:
-    """Plays back prepared SemanticQuery answers and records the messages it was sent."""
+    """Plays back prepared Interpretations and records the messages it was sent."""
 
     def __init__(self, answers: list[dict]):
         self.answers = list(answers)
         self.calls: list[list] = []
 
     def with_structured_output(self, schema, method, include_raw):
-        assert method == "json_schema" and include_raw
+        assert schema is Interpretation and method == "json_schema" and include_raw
         return self
 
     def invoke(self, messages):
         self.calls.append(list(messages))
         answer = self.answers.pop(0)
-        return {"raw": AIMessage(content=str(answer)), "parsed": SemanticQuery.model_validate(answer),
+        return {"raw": AIMessage(content=str(answer)), "parsed": Interpretation.model_validate(answer),
                 "parsing_error": None}
 
 
@@ -37,45 +38,101 @@ def setup(diabetes):
     return con, layer, build_value_index(con, layer), describe_data_range(con, layer)
 
 
-def generator(setup, answers):
+def planner(setup, answers):
     _, layer, index, data_range = setup
     model = ScriptedModel(answers)
     return SemanticQueryGenerator(layer, index, model, data_range), model
 
 
-GOOD = {"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Glucavex"}]}
-TYPO = {"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Glucavx"}]}
+def one(query: dict, question: str = "q") -> dict:
+    return {"parts": [{"question": question, "query": query}]}
 
 
-def test_first_answer_compiles(setup):
-    gen, model = generator(setup, [GOOD])
-    result = gen.generate("Glucavex TRx?")
-    assert result.attempts == 1 and result.sql and result.errors == []
-    con = setup[0]
-    assert con.execute(result.sql).fetchone()[0] > 0
+GLUCAVEX = {"dimension": "product_name", "value": "Glucavex"}
+GOOD = one({"metrics": ["trx"], "filters": [GLUCAVEX]})
+TYPO = one({"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Glucavx"}]})
 
 
-def test_compiler_errors_are_sent_back_once(setup):
-    gen, model = generator(setup, [TYPO, GOOD])
-    result = gen.generate("Glucavx TRx?")
-    assert result.attempts == 2 and result.sql
-    retry_message = model.calls[1][-1]
-    assert isinstance(retry_message, HumanMessage) and "Did you mean: Glucavex?" in retry_message.content
+# ---- answerable routes ------------------------------------------------------------------------
+
+def test_one_part_is_semantic(setup):
+    p, _ = planner(setup, [GOOD])
+    plan = p.plan("Glucavex TRx?")
+    assert plan.route == "semantic" and plan.attempts == 1 and len(plan.parts) == 1
+    assert setup[0].execute(plan.parts[0].sql).fetchone()[0] > 0
+
+
+def test_several_parts_is_decompose(setup):
+    commercial = {"metrics": ["trx"], "dimensions": ["territory_name"], "limit": 5,
+                  "filters": [{"dimension": "payer_channel", "value": "Commercial"}],
+                  "order_by": [{"field": "trx"}]}
+    medicare = {**commercial, "filters": [{"dimension": "payer_channel", "value": "Medicare Part D"}]}
+    p, _ = planner(setup, [{"parts": [{"question": "Commercial", "query": commercial},
+                                      {"question": "Medicare", "query": medicare}]}])
+    plan = p.plan("top 5 for Commercial and for Medicare?")
+    assert plan.route == "decompose" and [x.question for x in plan.parts] == ["Commercial", "Medicare"]
+
+
+def test_typo_is_retried_with_the_compiler_message(setup):
+    p, model = planner(setup, [TYPO, GOOD])
+    plan = p.plan("Glucavx TRx?")
+    assert plan.route == "semantic" and plan.attempts == 2
+    retry = model.calls[1][-1]
+    assert isinstance(retry, HumanMessage) and "Did you mean: Glucavex?" in retry.content
     assert isinstance(model.calls[1][-2], AIMessage)  # the model sees its own rejected answer
 
 
 def test_gives_up_after_the_retry(setup):
-    gen, _ = generator(setup, [TYPO, TYPO])
-    with pytest.raises(GenerationFailed) as e:
-        gen.generate("Glucavx TRx?")
-    assert e.value.generation.attempts == 2 and len(e.value.generation.errors) == 2
+    p, _ = planner(setup, [TYPO, TYPO])
+    plan = p.plan("Glucavx TRx?")
+    assert plan.route == "failed" and plan.attempts == 2 and len(plan.errors) == 2
 
 
-def test_cannot_express_returns_no_sql(setup):
-    gen, model = generator(setup, [{"cannot_express": True, "reason": "needs set logic"}])
-    result = gen.generate("Who wrote Normaglyn but not Glucavex?")
-    assert result.cannot_express and result.sql is None and len(model.calls) == 1
+# ---- routes decided by our code from compiler issues (no retry) -------------------------------
 
+def test_no_join_path_asks_the_user(setup):
+    """H01: calls filtered by dispensing channel. A weak system silently drops 'Retail'."""
+    h01 = one({"metrics": ["calls"], "filters": [GLUCAVEX, {"dimension": "call_type", "value": "In-Person"},
+                                                 {"dimension": "dispensing_channel", "value": "Retail"}]})
+    p, model = planner(setup, [h01])
+    plan = p.plan("In-person Glucavex calls where the dispenser was Retail?")
+    assert plan.route == "clarify" and len(model.calls) == 1 and plan.parts == []
+    assert "Dispensing channel can't be applied to Calls" in plan.message
+    assert "TRx" in plan.message and "without the dispensing channel condition" in plan.message
+
+
+def test_unknown_value_without_close_match_is_refused(setup):
+    p, model = planner(setup, [one({"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Ozempic"}]})])
+    plan = p.plan("Ozempic TRx?")
+    assert plan.route == "refuse" and len(model.calls) == 1
+    assert "'Ozempic' does not appear in product_name" in plan.message and "Glucavex" in plan.message
+
+
+# ---- routes decided from the LLM's cannot_express category ------------------------------------
+
+@pytest.mark.parametrize("category, route", [
+    ("not_in_data", "refuse"), ("off_topic", "refuse"), ("unsupported", "unsupported"), ("ambiguous", "clarify"),
+])
+def test_cannot_express_categories(setup, category, route):
+    p, _ = planner(setup, [{"cannot_express": True, "category": category, "reason": "because",
+                            "question_for_user": "Did you mean formulary status or sales?"}])
+    plan = p.plan("q")
+    assert plan.route == route and plan.parts == []
+    if route == "clarify":
+        assert plan.message == "Did you mean formulary status or sales?"
+
+
+@pytest.mark.parametrize("bad", [
+    {"cannot_express": True, "reason": "no category"},
+    {"parts": []},
+    {"parts": [{"question": "q", "query": {"cannot_express": True, "reason": "x"}}]},
+])
+def test_interpretation_shape_is_enforced(bad):
+    with pytest.raises(ValueError):
+        Interpretation.model_validate(bad)
+
+
+# ---- prompt ------------------------------------------------------------------------------------
 
 def test_prompt_has_catalogue_values_and_dates(setup):
     _, layer, index, data_range = setup
@@ -87,5 +144,5 @@ def test_prompt_has_catalogue_values_and_dates(setup):
 
 
 def test_system_prompt_is_marked_for_caching(setup):
-    gen, _ = generator(setup, [])
-    assert gen.system.content[0]["cache_control"] == {"type": "ephemeral"}
+    p, _ = planner(setup, [])
+    assert p.system.content[0]["cache_control"] == {"type": "ephemeral"}

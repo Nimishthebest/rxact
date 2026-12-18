@@ -42,9 +42,15 @@ def build_system(name: str, model_job: str, con, items):
         index = build_value_index(con, layer)
         model = chat_model(model_job)
         _check_model(model, model_name(model_job))
-        generator = SemanticQueryGenerator(layer, index, model, describe_data_range(con, layer))
-        # cannot_express -> no SQL (the SQL fallback is a later part); scored as no_sql
-        return (lambda question: generator.generate(question).sql), model_name(model_job)
+        from pharmasql.evals import SystemOutput
+
+        planner = SemanticQueryGenerator(layer, index, model, describe_data_range(con, layer))
+
+        def system(question: str) -> SystemOutput:
+            # SQL is scored only for single-part answers; every route is scored for routing accuracy
+            plan = planner.plan(question)
+            return SystemOutput(sql=plan.parts[0].sql if plan.route == "semantic" else None, route=plan.route)
+        return system, model_name(model_job)
 
     raise SystemExit(f"unknown system '{name}' (choose: baseline, semantic, gold)")
 
