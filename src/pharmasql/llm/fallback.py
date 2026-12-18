@@ -37,10 +37,10 @@ Rules
 - Follow the business definitions below (they are the agreed meaning of each term).
 - Calendar periods: Q2 2026 = 2026-04-01..2026-06-30. Relative periods ("last 8 weeks") count back
   from the latest date in the data, not today.
-- Formulary status has effective date ranges: a row applies on day D when
-  effective_start_date <= D AND (effective_end_date IS NULL OR effective_end_date >= D).
-  An empty end date means the status is current. Count distinct plans, not rows, because a plan's
-  status can change over time.
+- Tables with effective date ranges (formulary status, alignments): a row applies on day D when
+  start <= D AND (end IS NULL OR end >= D). Sources mark "still current" either with an empty end
+  date or with a far-future date such as 2099-12-31; the business definitions below say which.
+  Count distinct entities (e.g. plans), not rows, because a status can change over time.
 - Ratios as fractions (0.25, not 25). Give columns short, readable names.
 - Prefer a small, readable result: aggregate, and keep at most a few hundred rows.
 - List every assumption you made that the question did not state (for example "status as of

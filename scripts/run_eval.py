@@ -7,6 +7,7 @@
     python scripts/run_eval.py --system full                       # router + SQL fallback (Sonnet)
     python scripts/run_eval.py --system assistant                  # whole pipeline + answers graded by the judge
     python scripts/run_eval.py --system gold                       # sanity check: gold vs itself = 1.0, no LLM
+    python scripts/run_eval.py --system assistant --golden evals/golden/immunology.yaml   # another dataset
 
 Then `mlflow ui` and open the "pharma-semantic-sql" experiment to compare runs.
 """
@@ -21,7 +22,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build_system(name: str, model_job: str, con, items, votes: int = 3, analyst: bool = False):
+def build_system(name: str, model_job: str, con, items, votes: int = 3, analyst: bool = False,
+                 layer_path: Path | None = None):
+    """layer_path: the dataset's semantic layer (run_eval passes the golden file's 'layer')."""
     if name == "gold":
         by_question = {i.question: i.gold_sql for i in items}
         return by_question.get, "none"
@@ -40,7 +43,7 @@ def build_system(name: str, model_job: str, con, items, votes: int = 3, analyst:
         from pharmasql.llm import SemanticQueryGenerator, VotingPlanner, describe_data_range
         from pharmasql.semantic import build_value_index, load_layer
 
-        layer = load_layer(ROOT / "semantic_layers" / "diabetes.yaml")
+        layer = load_layer(layer_path)
         index = build_value_index(con, layer)
         model = chat_model(model_job)
         _check_model(model, model_name(model_job))
@@ -62,7 +65,7 @@ def build_system(name: str, model_job: str, con, items, votes: int = 3, analyst:
         from pharmasql.llm.fallback import FallbackSQLWriter
         from pharmasql.semantic import build_value_index, load_layer
 
-        layer = load_layer(ROOT / "semantic_layers" / "diabetes.yaml")
+        layer = load_layer(layer_path)
         data_range = describe_data_range(con, layer)
         query_model, fallback_model = chat_model(model_job), chat_model("sql_fallback")
         _check_model(query_model, model_name(model_job))
@@ -90,7 +93,7 @@ def build_system(name: str, model_job: str, con, items, votes: int = 3, analyst:
         models["query"] = chat_model(model_job)
         for job, m in models.items():
             _check_model(m, model_name(model_job if job == "query" else job))
-        assistant = Assistant(con, load_layer(ROOT / "semantic_layers" / "diabetes.yaml"), models["query"],
+        assistant = Assistant(con, load_layer(layer_path), models["query"],
                               models["answer"], fallback_model=models["sql_fallback"], votes=votes,
                               analyst_model=models.get("analyst"))
 
@@ -157,7 +160,8 @@ def main() -> None:
 
     default_job = {"baseline": "sql_fallback", "semantic": "semantic_query",
                    "full": "semantic_query", "assistant": "semantic_query"}.get(args.system, "none")
-    system, model = build_system(args.system, args.model or default_job, con, items, args.votes, args.analyst)
+    system, model = build_system(args.system, args.model or default_job, con, items, args.votes, args.analyst,
+                                 ROOT / golden["layer"])
 
     judge, judge_name = None, "none"
     if args.system == "assistant" and not args.no_judge:  # only this system returns answer text

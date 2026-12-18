@@ -16,6 +16,8 @@ python scripts/run_eval.py --system baseline           # score the naive baselin
 python scripts/run_eval.py --system semantic           # score the governed path (LLM -> SemanticQuery -> compiler)
 python scripts/run_eval.py --system assistant          # whole pipeline: routing + SQL + answers graded by the judge
 python scripts/ask.py --show-sql "What was Glucavex market share by region in Q2 2026?"
+python scripts/run_eval.py --system assistant --golden evals/golden/immunology.yaml   # same pipeline, other dataset
+python scripts/ask.py --dataset immunology "Dermavio market share by region in Q2 2026?"
 mlflow ui                                              # compare runs in the "pharma-semantic-sql" experiment
 ```
 
@@ -46,9 +48,10 @@ src/pharmasql/            the application
 scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py
   run_eval.py             python scripts/run_eval.py --system baseline|semantic|full|assistant|gold [--model JOB|ID] [--only S01,H05]
-  ask.py                  python scripts/ask.py "question" [--show-sql]   (or no question: interactive)
+  ask.py                  python scripts/ask.py "question" [--show-sql] [--dataset NAME]   (or no question: interactive)
   synthdata/              market simulator + one exporter per dataset style
 config/models.yaml        which Claude model does which job
+semantic_layers/          one YAML per dataset: tables, joins, readable labels for codes, metric definitions
 evals/golden/             golden question sets (question, expected path, gold SQL, key facts)
 tests/                    pytest
 ```
@@ -64,3 +67,16 @@ Both include a fictional US payer landscape (10 plans across Commercial, Medicar
 Medicaid and Cash), formulary status that changes over time, dispensing channel and days supply.
 Built-in signals: the promoted brand grows share, wins share on plans where it becomes Preferred,
 varies by region, and responds to rep calls.
+
+### One pipeline, any dataset
+
+Nothing in the code is tied to one dataset. Adding a dataset needs only a semantic layer
+(`semantic_layers/<name>.yaml`) and, to measure it, a golden set (`evals/golden/<name>.yaml`
+names its layer). The immunology layer translates the source's codes (RHEU, COMM, SPEC, F2F, ...)
+into readable labels, so the model and the answers never see raw codes, and it counts only
+Submitted calls.
+
+Results on the immunology golden set (15 questions, 2 whole-pipeline runs, 3 votes): routing 100%,
+SQL on the semantic path 12/12, answers graded 1.00 by the judge. The one fallback question
+(formulary, "current" = 2099-12-31) gets a correct answer but is scored as a SQL mismatch,
+because the model shows prior authorization as Yes/No and the gold query returns the 1/0 flag.

@@ -53,7 +53,7 @@ OR cannot_express = true with a category and a reason.
 
 Parts
 - Use ONE part for almost every question. "TRx and NBRx by region" is one part with two metrics;
-  "Glucavex vs Sitrova" is one part broken down (or filtered) by product.
+  "brand A vs brand B" is one part broken down (or filtered) by product.
 - Use SEVERAL parts only when the question asks separate questions that need different filters or a
   separate top-N each, e.g. "top 5 territories for Commercial, and top 5 for Medicare" = two parts.
 - Keep every condition the user states, even if you suspect it cannot apply to the metric; the
@@ -62,7 +62,7 @@ Parts
 How to fill each SemanticQuery
 - metrics: the numbers asked for, by metric name. Use synonyms to map the user's wording.
 - dimensions: what to break the numbers down by ("by region", "for each product", "top HCPs").
-- filters: restrictions ("for Glucavex", "Commercial plans only"), using exact values from the
+- filters: restrictions ("for <a brand>", "Commercial plans only"), using exact values from the
   value lists. Fix obvious spelling mistakes to the closest listed value. If a named value is not
   in the lists at all, still put it in the filter as written; the system will check it.
 - time:

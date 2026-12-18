@@ -1,0 +1,289 @@
+# Semantic layer for the synthetic US Immunology dataset (data/sample/immunology).
+#
+# Same format and same compiler as semantic_layers/diabetes.yaml: only the DEFINITIONS differ.
+# This dataset is shaped differently on purpose (it mimics a messier client delivery):
+#   - cryptic column names and codes (PRSCRBR_SPCLTY = RHEU, BOOK_OF_BUSINESS = MCARE, PHARM_CHNL = SPEC)
+#     -> dimensions translate codes into readable values with CASE expressions
+#   - our brand flagged 1/0 (OWN_BRAND_IND), target flag stored as a boolean
+#   - monthly Rx grain; calls come from a CRM export with a TIMESTAMP and Planned vs Submitted status
+#     -> the calls metric counts Submitted calls only (planned calls did not happen)
+#   - calls link to products by BRAND NAME, not by a product code
+#   - formulary end dates use 2099-12-31 for "current" instead of an empty date
+#   - Market_Summary_Wide is a wide (one column per month) copy of brand TRx; it is left out on
+#     purpose: rx_monthly is the source of truth and the wide sheet adds nothing (checked: equal).
+#
+# Reading order: tables -> joins -> dimensions -> measures -> metrics.
+
+version: 1
+name: immunology_commercial
+description: >
+  Monthly US prescription (Rx) data for an Immunology market (IL-23, IL-17, TNF and JAK inhibitors),
+  with prescriber, product, territory, payer plan and CRM call data. Our promoted brand is Dermavio
+  (IL-23 inhibitor). Data runs from 2024-07 to 2026-06; each row is a calendar month.
+
+# ---------------------------------------------------------------------------------------------
+# TABLES
+# ---------------------------------------------------------------------------------------------
+tables:
+  - name: rx_monthly
+    kind: fact
+    description: Monthly prescriptions per prescriber, product, payer plan and pharmacy channel.
+    grain: [data_month, prscrbr_id, prod_cd, plan_id, pharm_chnl]
+    time_column: data_month
+    time_grain: month
+
+  - name: veeva_calls_export
+    kind: fact
+    description: >
+      One row per CRM call record on Dermavio, Planned or Submitted. Only Submitted calls happened.
+    primary_key: [call_id]
+    time_column: call_datetime
+    time_grain: day
+
+  - name: prescriber_master
+    kind: dimension
+    description: Prescribers (HCPs) with specialty code, decile band, target flag and territory.
+    primary_key: [prscrbr_id]
+
+  - name: products
+    kind: dimension
+    description: The four products in the market; OWN_BRAND_IND = 1 marks our promoted brand.
+    primary_key: [prod_cd]
+
+  - name: alignment
+    kind: dimension
+    description: Sales territories with area (district), national region and the assigned rep.
+    primary_key: [terr_cd]
+
+  - name: plans
+    kind: dimension
+    description: Payer plans with book of business (COMM / MCARE / MCAID / CASH), PBM and covered lives.
+    primary_key: [plan_id]
+
+  - name: formulary
+    kind: dimension
+    description: >
+      Formulary status of each product on each plan with effective date ranges: tier_desc is the tier
+      ('Tier 2 - Preferred Brand', 'Tier 3 - Non-Preferred Brand', 'Excluded'), pa_flg = 1 means prior
+      authorisation is required, step_flg = 1 means step therapy is required. A status is current when
+      eff_to_dt = 2099-12-31 (this source never leaves the end date empty). Joining it needs a
+      DATE-RANGE match, so formulary questions go to the SQL fallback.
+    grain: [plan_id, prod_cd, eff_from_dt]
+
+# ---------------------------------------------------------------------------------------------
+# JOINS ("left" is the many side). Calls reach products by BRAND NAME, and reach the territory
+# directly through the call owner (the rep); checked in the data: a rep's territory always equals
+# the territory of the HCPs they call.
+# ---------------------------------------------------------------------------------------------
+joins:
+  - {left: rx_monthly,         right: prescriber_master, "on": [[prscrbr_id, prscrbr_id]], relationship: many_to_one}
+  - {left: rx_monthly,         right: products,          "on": [[prod_cd, prod_cd]],       relationship: many_to_one}
+  - {left: rx_monthly,         right: plans,             "on": [[plan_id, plan_id]],       relationship: many_to_one}
+  - {left: prescriber_master,  right: alignment,         "on": [[terr_cd, terr_cd]],       relationship: many_to_one}
+  - {left: veeva_calls_export, right: prescriber_master, "on": [[account_id, prscrbr_id]], relationship: many_to_one}
+  - {left: veeva_calls_export, right: products,          "on": [[product_detailed, brand_nm]], relationship: many_to_one}
+  - {left: veeva_calls_export, right: alignment,         "on": [[owner_id, rep_id]],       relationship: many_to_one}
+
+# ---------------------------------------------------------------------------------------------
+# DIMENSIONS. Codes are translated into readable values, so users and the LLM never see RHEU/MCARE.
+# ---------------------------------------------------------------------------------------------
+dimensions:
+  # --- product ---
+  - name: product_name
+    table: products
+    column: brand_nm
+    description: Brand name of the product.
+    synonyms: [product, brand, drug, biologic, medication]
+    sample_values: [Arthemab, Dermavio, Kelostra, Tofirex]
+  - name: manufacturer
+    table: products
+    column: mfr_nm
+    synonyms: [company, maker]
+  - name: mechanism
+    table: products
+    column: moa
+    description: Mechanism of action.
+    synonyms: [MoA, drug class, class, mechanism of action]
+    sample_values: [IL-17 inhibitor, IL-23 inhibitor, JAK inhibitor, TNF inhibitor]
+  - name: is_our_brand
+    table: products
+    expr: "own_brand_ind = 1"
+    type: boolean
+    description: True for our promoted brand (Dermavio), false for competitors.
+    synonyms: [our brand, our product, promoted brand, us vs competitors]
+
+  # --- prescriber ---
+  - name: prescriber_id
+    table: prescriber_master
+    column: prscrbr_id
+    description: Unique prescriber ID. Use for "top HCPs" style questions.
+    synonyms: [HCP, prescriber, physician, doctor]
+  - name: npi
+    table: prescriber_master
+    column: npi_num
+    type: numeric
+    synonyms: [NPI number]
+  - name: specialty
+    table: prescriber_master
+    expr: >-
+      CASE prscrbr_spclty WHEN 'RHEU' THEN 'Rheumatology' WHEN 'DERM' THEN 'Dermatology'
+      WHEN 'GAST' THEN 'Gastroenterology' WHEN 'PCP' THEN 'Primary Care'
+      WHEN 'ALIM' THEN 'Allergy/Immunology' ELSE prscrbr_spclty END
+    description: Prescriber specialty (source codes RHEU, DERM, GAST, PCP, ALIM).
+    synonyms: [physician specialty, HCP specialty]
+    sample_values: [Allergy/Immunology, Dermatology, Gastroenterology, Primary Care, Rheumatology]
+  - name: decile_band
+    table: prescriber_master
+    column: decile_grp
+    description: Prescribing-volume band; D8-D10 are the highest-volume prescribers.
+    synonyms: [decile, volume decile, decile group]
+    sample_values: [D1-D3, D4-D7, D8-D10]
+  - name: segment
+    table: prescriber_master
+    expr: "CASE WHEN target_flg THEN 'Target' ELSE 'Non-Target' END"
+    description: Target = actively called on by reps. Current flag only; there is no history.
+    synonyms: [target segment, targeting, target vs non-target]
+    sample_values: [Non-Target, Target]
+  - name: state
+    table: prescriber_master
+    column: state_cd
+    synonyms: [US state]
+
+  # --- geography / sales force ---
+  - name: territory_name
+    table: alignment
+    column: terr_nm
+    synonyms: [territory, sales territory]
+  - name: district
+    table: alignment
+    column: area
+    synonyms: [area, sales district]
+  - name: region
+    table: alignment
+    column: nation_region
+    synonyms: [geography, sales region, nation region]
+    sample_values: [Central, East, South, West]
+  - name: rep_name
+    table: alignment
+    column: rep_full_nm
+    synonyms: [rep, sales rep, representative]
+
+  # --- payer ---
+  - name: plan_name
+    table: plans
+    column: plan_nm
+    synonyms: [plan, payer, insurance plan, health plan]
+  - name: payer_channel
+    table: plans
+    expr: >-
+      CASE book_of_business WHEN 'COMM' THEN 'Commercial' WHEN 'MCARE' THEN 'Medicare Part D'
+      WHEN 'MCAID' THEN 'Medicaid' WHEN 'CASH' THEN 'Cash' ELSE book_of_business END
+    description: Book of business (source codes COMM, MCARE, MCAID, CASH). Grouping TRx by this gives the payer mix.
+    synonyms: [channel, payer type, book of business, payer mix, Medicare, Medicaid, Commercial]
+    sample_values: [Cash, Commercial, Medicaid, Medicare Part D]
+  - name: pbm_name
+    table: plans
+    column: pbm_nm
+    synonyms: [PBM, pharmacy benefit manager]
+
+  # --- prescription attributes ---
+  - name: pharmacy_channel
+    table: rx_monthly
+    expr: >-
+      CASE pharm_chnl WHEN 'SPEC' THEN 'Specialty' WHEN 'RETL' THEN 'Retail' WHEN 'MAIL' THEN 'Mail Order'
+      ELSE pharm_chnl END
+    description: Dispensing pharmacy (source codes SPEC, RETL, MAIL). Most biologics go through specialty pharmacy.
+    synonyms: [dispensing channel, specialty pharmacy, retail vs mail, mail order]
+    sample_values: [Mail Order, Retail, Specialty]
+
+  # --- calls ---
+  - name: call_channel
+    table: veeva_calls_export
+    expr: "CASE call_channel WHEN 'F2F' THEN 'In-Person' ELSE call_channel END"
+    description: How the call was made (source code F2F = face to face).
+    synonyms: [call type, detail type, interaction type, face to face]
+    sample_values: [Email, In-Person, Remote]
+  - name: call_status
+    table: veeva_calls_export
+    column: call_status
+    description: Submitted = the call happened; Planned = scheduled but not (yet) made.
+    sample_values: [Planned, Submitted]
+
+# ---------------------------------------------------------------------------------------------
+# MEASURES
+# ---------------------------------------------------------------------------------------------
+measures:
+  - {name: trx_sum,          table: rx_monthly,         agg: sum,            expr: trx_qty}
+  - {name: nrx_sum,          table: rx_monthly,         agg: sum,            expr: nrx_qty}
+  - {name: nbrx_sum,         table: rx_monthly,         agg: sum,            expr: nbrx_qty}
+  - {name: days_supply_sum,  table: rx_monthly,         agg: sum,            expr: days_supply_qty}
+  - {name: prescriber_count, table: rx_monthly,         agg: count_distinct, expr: prscrbr_id, additive: false}
+  - {name: call_count,       table: veeva_calls_export, agg: count,          expr: "*"}
+  - {name: called_hcp_count, table: veeva_calls_export, agg: count_distinct, expr: account_id, additive: false}
+
+# ---------------------------------------------------------------------------------------------
+# METRICS
+# ---------------------------------------------------------------------------------------------
+metrics:
+  # --- volume (all products unless filtered) ---
+  - {name: trx, label: TRx, type: simple, measure: trx_sum,
+     description: "Total prescriptions (new + refills).",
+     synonyms: [total prescriptions, total Rx, scripts, prescriptions, volume]}
+  - {name: nrx, label: NRx, type: simple, measure: nrx_sum,
+     description: "New prescriptions (excludes refills).", synonyms: [new prescriptions, new Rx]}
+  - {name: nbrx, label: NBRx, type: simple, measure: nbrx_sum,
+     description: "New-to-brand prescriptions (patients new to that product).",
+     synonyms: [new to brand, new patient starts, starts]}
+  - {name: days_supply, label: Days supply, type: simple, measure: days_supply_sum,
+     synonyms: [total days supply, days of therapy]}
+  - {name: prescribers, label: Prescribers, type: simple, measure: prescriber_count,
+     description: "Number of distinct prescribers who wrote at least one prescription.",
+     synonyms: [writers, prescribing HCPs, number of prescribers, breadth]}
+
+  # --- our brand only (Dermavio) ---
+  - {name: brand_trx, label: Dermavio TRx, type: simple, measure: trx_sum,
+     filters: [{dimension: is_our_brand, op: "=", value: true}], synonyms: [our TRx, Dermavio TRx, brand TRx]}
+  - {name: brand_nbrx, label: Dermavio NBRx, type: simple, measure: nbrx_sum,
+     filters: [{dimension: is_our_brand, op: "=", value: true}], synonyms: [our NBRx, Dermavio NBRx, our starts]}
+  - {name: brand_prescribers, label: Dermavio prescribers, type: simple, measure: prescriber_count,
+     filters: [{dimension: is_our_brand, op: "=", value: true}], synonyms: [Dermavio writers, our prescribers]}
+
+  # --- shares and ratios ---
+  - name: market_share
+    label: TRx market share
+    type: ratio
+    numerator: brand_trx
+    denominator: trx
+    format: percent
+    description: >
+      Dermavio TRx as a share of total market TRx. Do NOT also filter by product_name:
+      the denominator must include all products.
+    synonyms: [share, market share, TRx share, brand share]
+  - {name: nbrx_share, label: NBRx share, type: ratio, numerator: brand_nbrx, denominator: nbrx, format: percent,
+     description: "Dermavio share of new-to-brand prescriptions. Leading indicator of market share.",
+     synonyms: [NBRx share, new-to-brand share, share of new patients, share of starts]}
+  - {name: new_rx_ratio, label: New Rx ratio, type: ratio, numerator: nrx, denominator: trx, format: percent,
+     description: "Share of TRx that are new prescriptions rather than refills."}
+
+  # --- field force: Submitted calls only (Planned calls did not happen) ---
+  - name: calls
+    label: Calls
+    type: simple
+    measure: call_count
+    filters: [{dimension: call_status, op: "=", value: Submitted}]
+    description: Number of rep calls that happened (Submitted) on Dermavio. Planned calls are excluded.
+    synonyms: [rep calls, details, sales calls, interactions, visits]
+  - name: planned_calls
+    label: Planned calls
+    type: simple
+    measure: call_count
+    filters: [{dimension: call_status, op: "=", value: Planned}]
+    description: Calls scheduled in the CRM but not (yet) made.
+  - name: hcps_called
+    label: HCPs called
+    type: simple
+    measure: called_hcp_count
+    filters: [{dimension: call_status, op: "=", value: Submitted}]
+    synonyms: [reach, HCPs reached, HCPs detailed]
+  - {name: calls_per_hcp, label: Calls per HCP, type: ratio, numerator: calls, denominator: hcps_called,
+     description: "Average call frequency among HCPs who were called.", synonyms: [frequency, call frequency]}

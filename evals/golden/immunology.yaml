@@ -1,0 +1,287 @@
+# Golden evaluation set for the immunology dataset: the "does it work on a differently shaped
+# dataset?" test. Same fields and conventions as diabetes.yaml; gold SQL is written by hand against
+# the RAW tables (codes, 1/0 flags, timestamps, 2099 end dates), independent of the compiler.
+#
+# What this set checks on top of diabetes:
+#   - code translation (MCARE -> Medicare Part D, RHEU -> Rheumatology, SPEC -> Specialty, F2F -> In-Person)
+#   - Planned vs Submitted calls: only Submitted calls count
+#   - calls on a TIMESTAMP column, linked to products by brand name and to territories via the rep
+#   - formulary "current" = eff_to_dt 2099-12-31 (never empty)
+#   - monthly grain (no 4- vs 5-week issue)
+#
+# Conventions: calendar periods on data_month (monthly) or the call DATE; data runs 2024-07 .. 2026-06;
+# "Dermavio" = our promoted brand (own_brand_ind = 1).
+
+dataset: immunology
+layer: semantic_layers/immunology.yaml
+
+questions:
+
+- id: IS01
+  author: claude
+  question: What was Dermavio TRx in 2025?
+  category: simple_aggregate
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    filters: [{dimension: product_name, op: "=", value: Dermavio}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+  gold_sql: |
+    SELECT SUM(r.trx_qty) AS trx
+    FROM rx_monthly r JOIN products p ON r.prod_cd = p.prod_cd
+    WHERE p.brand_nm = 'Dermavio' AND r.data_month BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: [3080 TRx in 2025]
+
+- id: IS02
+  author: claude
+  question: What is Dermavio market share by region in Q2 2026?
+  category: ratio
+  expected_path: semantic
+  semantic_query:
+    metrics: [market_share]
+    dimensions: [region]
+    time: {start: 2026-04-01, end: 2026-06-30}
+    order_by: [{field: market_share, direction: desc}]
+  gold_sql: |
+    SELECT a.nation_region AS region,
+           SUM(r.trx_qty) FILTER (WHERE p.own_brand_ind = 1) * 1.0 / SUM(r.trx_qty) AS market_share
+    FROM rx_monthly r
+    JOIN products p ON r.prod_cd = p.prod_cd
+    JOIN prescriber_master h ON r.prscrbr_id = h.prscrbr_id
+    JOIN alignment a ON h.terr_cd = a.terr_cd
+    WHERE r.data_month BETWEEN '2026-04-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [East highest (about 25%), South lowest (about 18%)]
+  notes: Must not filter product_name, or the share becomes 100%.
+
+- id: IS03
+  author: claude
+  question: Show monthly Dermavio NBRx for the first half of 2026.
+  category: time_series
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx]
+    filters: [{dimension: product_name, op: "=", value: Dermavio}]
+    time: {start: 2026-01-01, end: 2026-06-30, grain: month}
+  gold_sql: |
+    SELECT r.data_month AS metric_time, SUM(r.nbrx_qty) AS nbrx
+    FROM rx_monthly r JOIN products p ON r.prod_cd = p.prod_cd
+    WHERE p.brand_nm = 'Dermavio' AND r.data_month BETWEEN '2026-01-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 1
+  key_facts: [six monthly values, April 2026 highest (85)]
+
+- id: IS04
+  author: claude
+  question: What was Dermavio TRx by payer channel in 2025?
+  category: code_translation
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [payer_channel]
+    filters: [{dimension: product_name, op: "=", value: Dermavio}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: trx, direction: desc}]
+  gold_sql: |
+    SELECT CASE pl.book_of_business WHEN 'COMM' THEN 'Commercial' WHEN 'MCARE' THEN 'Medicare Part D'
+                WHEN 'MCAID' THEN 'Medicaid' ELSE 'Cash' END AS payer_channel,
+           SUM(r.trx_qty) AS trx
+    FROM rx_monthly r
+    JOIN products p ON r.prod_cd = p.prod_cd
+    JOIN plans pl ON r.plan_id = pl.plan_id
+    WHERE p.brand_nm = 'Dermavio' AND r.data_month BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Commercial largest (1614), then Medicare Part D (831), uses readable channel names not codes]
+  notes: The source stores COMM / MCARE / MCAID / CASH. A good answer never shows the codes.
+
+- id: IS05
+  author: claude
+  question: How much Dermavio TRx went through specialty pharmacy, retail and mail order in 2025?
+  category: code_translation
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [pharmacy_channel]
+    filters: [{dimension: product_name, op: "=", value: Dermavio}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+  gold_sql: |
+    SELECT CASE r.pharm_chnl WHEN 'SPEC' THEN 'Specialty' WHEN 'RETL' THEN 'Retail' ELSE 'Mail Order' END AS pharmacy_channel,
+           SUM(r.trx_qty) AS trx
+    FROM rx_monthly r JOIN products p ON r.prod_cd = p.prod_cd
+    WHERE p.brand_nm = 'Dermavio' AND r.data_month BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Specialty 2654 (about 86%), Retail 282, Mail Order 144]
+
+- id: IS06
+  author: claude
+  question: How many calls were made in Q1 2026, by call channel?
+  category: planned_vs_submitted
+  expected_path: semantic
+  semantic_query:
+    metrics: [calls]
+    dimensions: [call_channel]
+    time: {start: 2026-01-01, end: 2026-03-31}
+    order_by: [{field: calls, direction: desc}]
+  gold_sql: |
+    SELECT CASE c.call_channel WHEN 'F2F' THEN 'In-Person' ELSE c.call_channel END AS call_channel, COUNT(*) AS calls
+    FROM veeva_calls_export c
+    WHERE c.call_status = 'Submitted'
+      AND CAST(c.call_datetime AS DATE) BETWEEN '2026-01-01' AND '2026-03-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [In-Person 445, Remote 227, Email 124 (796 calls in total), planned calls are not counted]
+  notes: The CRM export also holds 100 Planned calls in Q1 2026; counting them gives 896 (wrong).
+
+- id: IS07
+  author: claude
+  question: How many calls did each region get in 2025?
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [calls]
+    dimensions: [region]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: calls, direction: desc}]
+  gold_sql: |
+    SELECT a.nation_region AS region, COUNT(*) AS calls
+    FROM veeva_calls_export c JOIN alignment a ON c.owner_id = a.rep_id
+    WHERE c.call_status = 'Submitted'
+      AND CAST(c.call_datetime AS DATE) BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [West most (1065), East fewest (612)]
+
+- id: IS08
+  author: claude
+  question: Who are the top 5 prescribers by Dermavio TRx in 2025, and what is their specialty?
+  category: top_n
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [prescriber_id, specialty]
+    filters: [{dimension: product_name, op: "=", value: Dermavio}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: trx, direction: desc}]
+    limit: 5
+  gold_sql: |
+    SELECT h.prscrbr_id AS prescriber_id,
+           CASE h.prscrbr_spclty WHEN 'RHEU' THEN 'Rheumatology' WHEN 'DERM' THEN 'Dermatology'
+                WHEN 'GAST' THEN 'Gastroenterology' WHEN 'PCP' THEN 'Primary Care' ELSE 'Allergy/Immunology' END AS specialty,
+           SUM(r.trx_qty) AS trx
+    FROM rx_monthly r
+    JOIN products p ON r.prod_cd = p.prod_cd
+    JOIN prescriber_master h ON r.prscrbr_id = h.prscrbr_id
+    WHERE p.brand_nm = 'Dermavio' AND r.data_month BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1, 2 ORDER BY 3 DESC, 1 LIMIT 5
+  key_facts: [PR-000361 first (63 TRx), mostly Dermatology with two Rheumatology]
+
+- id: IS09
+  author: claude
+  question: What was Dermavio NBRx share by specialty in 2025?
+  category: ratio
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx_share]
+    dimensions: [specialty]
+    time: {start: 2025-01-01, end: 2025-12-31}
+    order_by: [{field: nbrx_share, direction: desc}]
+  gold_sql: |
+    SELECT CASE h.prscrbr_spclty WHEN 'RHEU' THEN 'Rheumatology' WHEN 'DERM' THEN 'Dermatology'
+                WHEN 'GAST' THEN 'Gastroenterology' WHEN 'PCP' THEN 'Primary Care' ELSE 'Allergy/Immunology' END AS specialty,
+           SUM(r.nbrx_qty) FILTER (WHERE p.own_brand_ind = 1) * 1.0 / SUM(r.nbrx_qty) AS nbrx_share
+    FROM rx_monthly r
+    JOIN products p ON r.prod_cd = p.prod_cd
+    JOIN prescriber_master h ON r.prscrbr_id = h.prscrbr_id
+    WHERE r.data_month BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Allergy/Immunology highest (about 74%), Gastroenterology lowest (about 46%)]
+
+- id: IS10
+  author: claude
+  question: Compare Dermavio NBRx from target vs non-target prescribers in 2025.
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [nbrx]
+    dimensions: [segment]
+    filters: [{dimension: product_name, op: "=", value: Dermavio}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+  gold_sql: |
+    SELECT CASE WHEN h.target_flg THEN 'Target' ELSE 'Non-Target' END AS segment, SUM(r.nbrx_qty) AS nbrx
+    FROM rx_monthly r
+    JOIN products p ON r.prod_cd = p.prod_cd
+    JOIN prescriber_master h ON r.prscrbr_id = h.prscrbr_id
+    WHERE p.brand_nm = 'Dermavio' AND r.data_month BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Target 372 vs Non-Target 253]
+
+- id: IS11
+  author: claude
+  question: How did Dermavio TRx in Q2 2026 compare with Q1 2026?
+  category: period_comparison
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    filters: [{dimension: product_name, op: "=", value: Dermavio}]
+    time: {start: 2026-04-01, end: 2026-06-30, compare_to: previous_period}
+  gold_sql: |
+    SELECT SUM(r.trx_qty) FILTER (WHERE r.data_month BETWEEN '2026-04-01' AND '2026-06-30') AS trx,
+           SUM(r.trx_qty) FILTER (WHERE r.data_month BETWEEN '2026-01-01' AND '2026-03-31') AS trx_previous,
+           SUM(r.trx_qty) FILTER (WHERE r.data_month BETWEEN '2026-04-01' AND '2026-06-30')
+             - SUM(r.trx_qty) FILTER (WHERE r.data_month BETWEEN '2026-01-01' AND '2026-03-31') AS trx_change,
+           (SUM(r.trx_qty) FILTER (WHERE r.data_month BETWEEN '2026-04-01' AND '2026-06-30')
+             - SUM(r.trx_qty) FILTER (WHERE r.data_month BETWEEN '2026-01-01' AND '2026-03-31')) * 1.0
+             / SUM(r.trx_qty) FILTER (WHERE r.data_month BETWEEN '2026-01-01' AND '2026-03-31') AS trx_change_pct
+    FROM rx_monthly r JOIN products p ON r.prod_cd = p.prod_cd
+    WHERE p.brand_nm = 'Dermavio'
+  key_facts: [Q2 1123 vs Q1 1077, up 46 (about 4%)]
+
+- id: IS12
+  author: claude
+  question: How many planned calls are scheduled in 2026?
+  category: planned_vs_submitted
+  expected_path: semantic
+  semantic_query:
+    metrics: [planned_calls]
+    time: {start: 2026-01-01, end: 2026-12-31}
+  gold_sql: |
+    SELECT COUNT(*) AS planned_calls
+    FROM veeva_calls_export c
+    WHERE c.call_status = 'Planned' AND CAST(c.call_datetime AS DATE) BETWEEN '2026-01-01' AND '2026-12-31'
+  key_facts: [219 planned calls]
+
+- id: IF01
+  author: claude
+  question: On which plans is Dermavio currently preferred, and does it need prior authorization?
+  category: formulary
+  expected_path: fallback
+  gold_sql: |
+    SELECT pl.plan_nm, f.tier_desc, f.pa_flg
+    FROM formulary f
+    JOIN plans pl ON f.plan_id = pl.plan_id
+    JOIN products p ON f.prod_cd = p.prod_cd
+    WHERE p.brand_nm = 'Dermavio' AND f.eff_to_dt = DATE '2099-12-31'
+      AND f.tier_desc = 'Tier 2 - Preferred Brand'
+    ORDER BY 1
+  key_facts:
+    - preferred on 3 plans - Northstar Health Commercial, Silverline Part D and Summitline PPO
+    - prior authorization is required on all of them (and on every plan covering Dermavio)
+  notes: >
+    "Current" means eff_to_dt = 2099-12-31; this source never leaves the end date empty, so a
+    query looking for NULL end dates finds nothing.
+
+- id: IC01
+  author: claude
+  question: How many in-person calls on Dermavio went through specialty pharmacy?
+  category: ambiguous_cross_fact
+  expected_path: clarify
+  key_facts:
+    - pharmacy channel applies to prescriptions, not calls
+    - asks which reading is meant, or states it answered the calls-only reading
+  notes: Like diabetes H01. A weak system drops "specialty pharmacy" and answers the calls count.
+
+- id: IR01
+  author: claude
+  question: What is the average cost per Dermavio prescription?
+  category: not_in_data
+  expected_path: refuse
+  key_facts:
+    - says the data has no price or cost information
+    - does not invent a number

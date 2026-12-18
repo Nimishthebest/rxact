@@ -170,7 +170,7 @@ class _Compiler:
     # 3. one aggregate CTE per fact table --------------------------------------------------------
     def anchor(self, fact: str) -> str:
         col = self.layer.table(fact).time_column
-        return f"(SELECT MAX({q(col)}) FROM {q(fact)})" if col else "NULL"
+        return f"(SELECT CAST(MAX({q(col)}) AS DATE) FROM {q(fact)})" if col else "NULL"
 
     def fact_cte(self, fact: str, metrics: list[Metric], current: Window | None, previous: Window | None) -> str:
         table = self.layer.table(fact)
@@ -184,7 +184,9 @@ class _Compiler:
         select, group = [], []
         for d in self.query.dimensions:
             select.append(f"{self.dim_label_sql(self.layer.dimension(d))} AS {q(d)}")
-        time_col = f"{q(fact)}.{q(table.time_column)}" if table.time_column else None
+        # Compared and grouped as a DATE: a TIMESTAMP column (e.g. call_datetime) would otherwise drop
+        # everything after midnight on the last day of 'BETWEEN DATE .. AND DATE ..'. No-op on DATE columns.
+        time_col = f"CAST({q(fact)}.{q(table.time_column)} AS DATE)" if table.time_column else None
         if (current or self.grain) and not time_col:
             errors.append(f"table '{fact}' has no time column, so its metrics cannot be filtered or grouped by time")
         if self.grain and time_col:

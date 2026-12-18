@@ -1,9 +1,10 @@
-"""Ask the diabetes dataset a question from the terminal.
+"""Ask a dataset a question from the terminal (diabetes by default).
 
     python scripts/ask.py "What was Glucavex market share by region in Q2 2026?"
     python scripts/ask.py                     # interactive: type questions, empty line to quit
     python scripts/ask.py --show-sql "..."    # also print the SemanticQuery and SQL of every part
     python scripts/ask.py --analyst "..."     # analyst mode on for every question
+    python scripts/ask.py --dataset immunology "..."   # any dataset with data/sample/<name> + semantic_layers/<name>.yaml
 
 Analyst mode is off by default. When a question looks like it would benefit (decided by code, not
 a model), the answer ends with a short suggestion; interactively you can rerun it with analyst mode.
@@ -39,6 +40,7 @@ def main() -> None:
     parser.add_argument("question", nargs="?")
     parser.add_argument("--show-sql", action="store_true")
     parser.add_argument("--analyst", action="store_true", help="analyst mode on for every question")
+    parser.add_argument("--dataset", default="diabetes", help="folder in data/sample with a matching semantic layer")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252 and garble dashes
 
@@ -48,10 +50,10 @@ def main() -> None:
     from pharmasql.config import chat_model
 
     load_dotenv(ROOT / ".env")
-    data_dir = ROOT / "data" / "sample" / "diabetes"
+    data_dir = ROOT / "data" / "sample" / args.dataset
     if not data_dir.exists():
         raise SystemExit(f"{data_dir} not found: run scripts/generate_synthetic_data.py first")
-    assistant = Assistant.from_files(sorted(data_dir.iterdir()), ROOT / "semantic_layers" / "diabetes.yaml",
+    assistant = Assistant.from_files(sorted(data_dir.iterdir()), ROOT / "semantic_layers" / f"{args.dataset}.yaml",
                                      chat_model("semantic_query"), chat_model("answer"),
                                      fallback_model=chat_model("sql_fallback"), analyst_model=chat_model("analyst"))
 

@@ -89,6 +89,6 @@ def test_prompt_has_values_joins_and_definitions(con, layer):
     prompt = w.system.content[0]["text"]
     assert "formulary_tier VARCHAR ['Non-Preferred', 'Not Covered', 'Preferred']" in prompt
     assert "- rx_weekly.hcp_id = hcp_master.hcp_id" in prompt
-    assert "effective_end_date IS NULL OR effective_end_date >= D" in prompt
+    assert "start <= D AND (end IS NULL OR end >= D)" in prompt and "2099-12-31" in prompt  # generic, any dataset
     assert "is_our_brand = product_master.is_promoted_brand = 'Y'" in prompt
     assert w.system.content[0]["cache_control"] == {"type": "ephemeral"}
