@@ -18,6 +18,7 @@ python scripts/run_eval.py --system assistant          # whole pipeline: routing
 python scripts/ask.py --show-sql "What was Glucavex market share by region in Q2 2026?"
 python scripts/run_eval.py --system assistant --golden evals/golden/immunology.yaml   # same pipeline, other dataset
 python scripts/ask.py --dataset immunology "Dermavio market share by region in Q2 2026?"
+python scripts/draft_layer.py --dataset immunology --compare semantic_layers/immunology.yaml   # copilot draft for review
 mlflow ui                                              # compare runs in the "pharma-semantic-sql" experiment
 ```
 
@@ -35,6 +36,8 @@ src/pharmasql/            the application
   llm/answer.py           result table -> plain-English answer (numbers pre-formatted, assumptions stated)
   llm/fallback.py         SQL fallback: Sonnet writes SQL for questions outside the layer (schema + definitions + values)
   llm/analyst.py          analyst step: code triggers decide when; Sonnet proposes up to 2 follow-up questions
+  llm/copilot.py          layer copilot: Sonnet drafts a semantic layer from the profile + open questions for a
+                          person; code checks the draft against the data and sends problems back
   guardrails.py           hardens DuckDB: no file / network / ATTACH / COPY access, locked against SQL
   assistant.py            LangGraph pipeline: plan -> run -> [analyst -> follow_up] -> answer, or a fixed reply
   semantic/issues.py      typed compiler problems (no_join_path, unknown_value) the router decides from
@@ -44,11 +47,14 @@ src/pharmasql/            the application
   evals/compare.py        runs SQL read-only with a timeout; execution-accuracy result matching
   evals/runner.py         scores any question->SQL system on a golden set, logs to MLflow
   evals/judge.py          answer judge: grades answer text against golden key_facts, one verdict per fact
+  evals/layer_compare.py  draft vs reviewed layer by meaning: same metric totals, same row groupings (names ignored)
   config.py               config/models.yaml job -> LangChain chat model
 scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py
   run_eval.py             python scripts/run_eval.py --system baseline|semantic|full|assistant|gold [--model JOB|ID] [--only S01,H05]
   ask.py                  python scripts/ask.py "question" [--show-sql] [--dataset NAME]   (or no question: interactive)
+  draft_layer.py          python scripts/draft_layer.py --dataset NAME [--context ...] [--compare LAYER]
+                          -> semantic_layers/drafts/NAME.yaml (never used until a person saves it as NAME.yaml)
   synthdata/              market simulator + one exporter per dataset style
 config/models.yaml        which Claude model does which job
 semantic_layers/          one YAML per dataset: tables, joins, readable labels for codes, metric definitions
@@ -71,7 +77,7 @@ varies by region, and responds to rep calls.
 ### One pipeline, any dataset
 
 Nothing in the code is tied to one dataset. Adding a dataset needs only a semantic layer
-(`semantic_layers/<name>.yaml`) and, to measure it, a golden set (`evals/golden/<name>.yaml`
+(`semantic_layers/<name>.yaml`; `scripts/draft_layer.py` drafts one for a person to review) and, to measure it, a golden set (`evals/golden/<name>.yaml`
 names its layer). The immunology layer translates the source's codes (RHEU, COMM, SPEC, F2F, ...)
 into readable labels, so the model and the answers never see raw codes, and it counts only
 Submitted calls.

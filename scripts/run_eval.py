@@ -8,6 +8,8 @@
     python scripts/run_eval.py --system assistant                  # whole pipeline + answers graded by the judge
     python scripts/run_eval.py --system gold                       # sanity check: gold vs itself = 1.0, no LLM
     python scripts/run_eval.py --system assistant --golden evals/golden/immunology.yaml   # another dataset
+    python scripts/run_eval.py --system assistant --golden evals/golden/immunology.yaml \
+        --layer semantic_layers/drafts/immunology.yaml                                   # score a copilot draft
 
 Then `mlflow ui` and open the "pharma-semantic-sql" experiment to compare runs.
 """
@@ -136,6 +138,7 @@ def main() -> None:
     parser.add_argument("--no-mlflow", action="store_true", help="print the report only")
     parser.add_argument("--judge", default="judge", help="job or model id grading answers (assistant system)")
     parser.add_argument("--no-judge", action="store_true", help="skip grading answers")
+    parser.add_argument("--layer", help="semantic layer to use instead of the golden file's (e.g. a copilot draft)")
     args = parser.parse_args()
 
     from dotenv import load_dotenv
@@ -161,7 +164,7 @@ def main() -> None:
     default_job = {"baseline": "sql_fallback", "semantic": "semantic_query",
                    "full": "semantic_query", "assistant": "semantic_query"}.get(args.system, "none")
     system, model = build_system(args.system, args.model or default_job, con, items, args.votes, args.analyst,
-                                 ROOT / golden["layer"])
+                                 Path(args.layer) if args.layer else ROOT / golden["layer"])
 
     judge, judge_name = None, "none"
     if args.system == "assistant" and not args.no_judge:  # only this system returns answer text
@@ -186,7 +189,8 @@ def main() -> None:
         summary = summarise(results)
         params = {"system": args.system, "model": model, "votes": args.votes, "judge": judge_name,
                   "analyst": args.system == "assistant" and args.analyst, "dataset": golden["dataset"],
-                  "golden": Path(args.golden).name, "n_items": len(items), "git_commit": git_commit()}
+                  "golden": Path(args.golden).name, "n_items": len(items), "git_commit": git_commit(),
+                  "layer": Path(args.layer).name if args.layer else Path(golden["layer"]).name}
         log_to_mlflow(results, summary, params)
     print(format_report(results, summary))
     print(f"\nMLflow run {run.info.run_id}")
