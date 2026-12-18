@@ -340,7 +340,7 @@ questions:
     FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
     WHERE p.product_name = 'Glucavex'
       AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
-  key_facts: [higher than raw TRx because 90-day fills count as 3]
+  key_facts: [about 5743 in 30-day equivalents, explains that a 90-day fill counts as 3]
 
 - id: S18
   author: claude
@@ -420,7 +420,7 @@ questions:
   key_facts:
     - dispensing channel applies to prescriptions, not calls
     - asks which reading is meant, or states it answered the calls-only reading
-    - 4330 in-person calls on Glucavex
+    - if it answers the calls-only reading instead of asking, 4330 in-person calls on Glucavex (asking first also meets this)
   notes: A weak system silently drops "Retail" and answers 4330 as if it answered the question.
 
 - id: H02

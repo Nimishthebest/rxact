@@ -71,6 +71,7 @@ def test_key_facts_match_the_data(diabetes):
     retail = dict(gold["S13"])["Retail"] / sum(v for _, v in gold["S13"])
     assert retail > 0.75
     assert gold["S14"][0][0] == "In-Person" and 0.55 < gold["S14"][0][1] / sum(v for _, v in gold["S14"]) < 0.65
+    assert round(gold["S17"][0][0]) == 5743
     assert gold["S18"][0][0] == "Target"
     assert len(gold["S20"]) == 8 and str(gold["S20"][-1][0]) == "2026-06-26"
 
