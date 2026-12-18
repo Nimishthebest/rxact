@@ -28,8 +28,9 @@ class FakeAssistant:
         self.layer = load_layer(DIABETES_LAYER)
         self.data_range = "rx_weekly 2024-07-05 to 2026-06-26 (weekly)"
 
-    def ask(self, question, analyst=False):
+    def ask(self, question, analyst=False, history=None):
         self.asked.append((question, analyst))
+        self.history = history
         if self.error:
             raise self.error
         return self.answer
@@ -86,6 +87,17 @@ def test_ask_returns_answer_parts_and_json_safe_rows():
     assert p["columns"] == ["week", "trx"] and p["query"] == {"metrics": ["trx"]}
     assert p["total_rows"] == 2 and p["truncated"] is False and p["source"] == "semantic"
     assert body["data_range"].startswith("rx_weekly") and body["seconds"] >= 0
+
+
+def test_follow_ups_pass_the_chat_and_return_how_it_was_understood():
+    fake = FakeAssistant(answer(question="What about Q1?", understood_as="TRx in Q1 2026?"))
+    client = client_for(fake)
+    turn = {"question": "TRx in Q2 2026?", "answer": "TRx was 100."}
+    body = client.post("/ask", json={"question": "What about Q1?", "history": [turn]}).json()
+    assert (body["question"], body["understood_as"]) == ("What about Q1?", "TRx in Q1 2026?")
+    assert [t.question for t in fake.history] == ["TRx in Q2 2026?"] and fake.history[0].answer == "TRx was 100."
+    client.post("/ask", json={"question": "TRx?"})
+    assert fake.history == []                                     # no history sent: a new chat
 
 
 def test_long_results_are_cut_for_the_screen():

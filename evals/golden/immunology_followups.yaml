@@ -1,0 +1,124 @@
+# Follow-up questions in a chat, on the immunology dataset. Fields: see diabetes_followups.yaml.
+# Conventions are those of immunology.yaml (Submitted calls only; "current" = eff_to_dt 2099-12-31).
+
+dataset: immunology
+layer: semantic_layers/immunology.yaml
+
+questions:
+
+- id: IU01
+  author: claude
+  category: replace_period
+  history:
+    - question: Dermavio market share by region in Q2 2026?
+      answer: "Dermavio TRx market share in Q2 2026: East 25.4%, Central 23.5%, West 22.4%, South 17.7%."
+  question: And in Q1?
+  standalone: Dermavio market share by region in Q1 2026?
+  expected_path: semantic
+  gold_sql: |
+    SELECT a.nation_region, SUM(r.trx_qty) FILTER (WHERE p.own_brand_ind = 1) * 1.0 / SUM(r.trx_qty) AS market_share
+    FROM rx_monthly r JOIN products p USING (prod_cd)
+    JOIN prescriber_master h USING (prscrbr_id) JOIN alignment a USING (terr_cd)
+    WHERE r.data_month BETWEEN '2026-01-01' AND '2026-03-31' GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [West highest (about 25%), South lowest (about 16%)]
+
+- id: IU02
+  author: claude
+  category: replace_period
+  history:
+    - question: How many calls were made in Q1 2026, by call channel?
+      answer: "796 calls in Q1 2026: In-Person 445, Remote 227, Email 124."
+  question: same for Q2
+  standalone: How many calls were made in Q2 2026, by call channel?
+  expected_path: semantic
+  gold_sql: |
+    SELECT CASE call_channel WHEN 'F2F' THEN 'In-Person' ELSE call_channel END AS call_channel, COUNT(*) AS calls
+    FROM veeva_calls_export
+    WHERE call_status = 'Submitted' AND CAST(call_datetime AS DATE) BETWEEN '2026-04-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: ["In-Person 490, Remote 225, Email 119"]
+
+- id: IU03
+  author: claude
+  category: fallback_follow_up
+  history:
+    - question: On which plans is Dermavio currently preferred, and does it need prior authorization?
+      answer: Dermavio is preferred on Northstar Health Commercial, Silverline Part D and Summitline PPO. All three need prior authorization.
+  question: What about Tofirex?
+  standalone: On which plans is Tofirex currently preferred, and does it need prior authorization?
+  expected_path: fallback
+  gold_sql: |
+    SELECT pl.plan_nm FROM formulary f JOIN plans pl USING (plan_id) JOIN products p USING (prod_cd)
+    WHERE p.brand_nm = 'Tofirex' AND f.eff_to_dt = DATE '2099-12-31' AND f.tier_desc = 'Tier 2 - Preferred Brand'
+  key_facts: [Harbor Point Employer Plan is the only plan, prior authorization is required]
+
+- id: IU04
+  author: claude
+  category: clarify_reply
+  history:
+    - question: How many in-person calls on Dermavio went through specialty pharmacy?
+      answer: >-
+        Pharmacy channel can't be applied to Calls: it only goes with TRx, NRx, NBRx, Days supply and related
+        measures. Should I answer without the pharmacy channel condition, or did you mean one of those measures?
+  question: yes, without it
+  standalone: How many in-person calls were made on Dermavio?
+  expected_path: semantic
+  gold_sql: |
+    SELECT COUNT(*) AS calls FROM veeva_calls_export WHERE call_status = 'Submitted' AND call_channel = 'F2F'
+  key_facts: ["3,564 in-person calls"]
+
+- id: IU05
+  author: claude
+  category: add_filter
+  history:
+    - question: Show Dermavio TRx by specialty in Q2 2026
+      answer: "Dermavio TRx in Q2 2026: Dermatology 506, Rheumatology 436, Gastroenterology 129, Primary Care 36, Allergy/Immunology 16."
+  question: only the dermatologists, by pharmacy channel
+  standalone: Show Dermavio TRx from dermatologists by pharmacy channel in Q2 2026
+  expected_path: semantic
+  gold_sql: |
+    SELECT CASE r.pharm_chnl WHEN 'SPEC' THEN 'Specialty' WHEN 'RETL' THEN 'Retail' ELSE 'Mail Order' END AS pharmacy_channel,
+           SUM(r.trx_qty) AS trx
+    FROM rx_monthly r JOIN products p USING (prod_cd) JOIN prescriber_master h USING (prscrbr_id)
+    WHERE p.brand_nm = 'Dermavio' AND h.prscrbr_spclty = 'DERM' AND r.data_month BETWEEN '2026-04-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Specialty pharmacy is by far the largest channel, the numbers cover dermatologists in Q2 2026]
+
+- id: IU06
+  author: claude
+  category: new_question
+  history:
+    - question: Show Dermavio TRx by specialty in Q2 2026
+      answer: "Dermavio TRx in Q2 2026: Dermatology 506, Rheumatology 436, Gastroenterology 129, Primary Care 36, Allergy/Immunology 16."
+  question: What was Kelostra TRx in 2025?
+  standalone: What was Kelostra TRx in 2025?
+  expected_path: semantic
+  gold_sql: |
+    SELECT SUM(r.trx_qty) AS trx FROM rx_monthly r JOIN products p USING (prod_cd)
+    WHERE p.brand_nm = 'Kelostra' AND r.data_month BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: ["5,478 TRx in 2025"]
+  notes: A complete question; no specialty and no Q2 2026 from the earlier turn.
+
+- id: IU07
+  author: claude
+  category: clarify_reply
+  history:
+    - question: Dermavio TRx in Q2 2026?
+      answer: Dermavio recorded 1,123 TRx in Q2 2026.
+    - question: vs the quarter before?
+      understood_as: Dermavio TRx in Q1 2026?
+      answer: Dermavio recorded 1,077 TRx in Q1 2026.
+    - question: How many in-person calls on Dermavio went through specialty pharmacy?
+      answer: >-
+        Pharmacy channel can't be applied to Calls: it only goes with TRx, NRx, NBRx, Days supply and related
+        measures. Should I answer without the pharmacy channel condition, or did you mean one of those measures?
+  question: the prescriptions one
+  standalone: How many Dermavio TRx went through specialty pharmacy?
+  expected_path: semantic
+  gold_sql: |
+    SELECT SUM(r.trx_qty) AS trx FROM rx_monthly r JOIN products p USING (prod_cd)
+    WHERE p.brand_nm = 'Dermavio' AND r.pharm_chnl = 'SPEC'
+  key_facts: ["5,328 Dermavio TRx through specialty pharmacy"]
+  notes: >
+    The question being clarified had no period, so the answer covers all the data. Borrowing Q1 2026
+    from the older turns (933) is wrong; an early version of the follow-up step did that.

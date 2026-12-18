@@ -11,6 +11,8 @@
     python scripts/run_eval.py --system assistant --golden evals/golden/immunology.yaml \
         --layer semantic_layers/drafts/immunology.yaml                                   # score a copilot draft
 
+    python scripts/run_eval.py --system assistant --golden evals/golden/diabetes_followups.yaml   # chat follow-ups
+
 Then `mlflow ui` and open the "pharma-semantic-sql" experiment to compare runs.
 """
 
@@ -91,20 +93,22 @@ def build_system(name: str, model_job: str, con, items, votes: int = 3, analyst:
         from pharmasql.evals import SystemOutput
         from pharmasql.semantic import load_layer
 
-        models = {job: chat_model(job) for job in ("answer", "sql_fallback", "analyst")}
+        models = {job: chat_model(job) for job in ("answer", "sql_fallback", "analyst", "rewrite")}
         models["query"] = chat_model(model_job)
         for job, m in models.items():
             _check_model(m, model_name(model_job if job == "query" else job))
         assistant = Assistant(con, load_layer(layer_path), models["query"],
                               models["answer"], fallback_model=models["sql_fallback"], votes=votes,
-                              analyst_model=models.get("analyst"))
+                              analyst_model=models.get("analyst"), rewrite_model=models["rewrite"])
 
-        def system(question: str) -> SystemOutput:
-            ans = assistant.ask(question, analyst=analyst)  # off: suggestions are still recorded in notes
+        def system(question: str, history=()) -> SystemOutput:
+            # analyst off: suggestions are still recorded in notes
+            ans = assistant.ask(question, analyst=analyst, history=list(history))
             # the main part's SQL is scored; supporting parts from the analyst are not
             sql = next((p.sql for p in ans.parts if p.role == "main"), None) \
                 if sum(p.role == "main" for p in ans.parts) == 1 else None
-            return SystemOutput(sql=sql, route=ans.route, answer=ans.text, notes=ans.analysis.describe())
+            notes = ans.analysis.describe() + (f" | understood as: {ans.understood_as}" if history else "")
+            return SystemOutput(sql=sql, route=ans.route, answer=ans.text, notes=notes)
         return system, f"{model_name(model_job)}+{model_name('answer')}+{model_name('sql_fallback')}"
 
     raise SystemExit(f"unknown system '{name}' (choose: baseline, semantic, full, assistant, gold)")

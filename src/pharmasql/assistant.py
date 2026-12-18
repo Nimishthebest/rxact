@@ -3,10 +3,12 @@
                          ┌─ semantic / decompose ─► run ─┬─ triggers fired ─► analyst ─┬─ follow-ups ─► follow_up ─┐
                          │                               │                             └─ none ─────────────────────┤
                          │                               ├─ no triggers ───────────────────────────────────────────►├─► answer ─► END
-    START ─► plan ───────┼─ unsupported / failed ─► fallback ─┬─ ok ─────────────────────────────────────────────►┘
+START ► rewrite ► plan ──┼─ unsupported / failed ─► fallback ─┬─ ok ─────────────────────────────────────────────►┘
                          │                                    └─ no ─────────────────────────────────────────────► respond ─► END
                          └─ clarify / refuse ───────────────────────────────────────────────────────────────────► respond ─► END
 
+  rewrite    follow-ups only: "What about Q1?" + the earlier turns -> one complete question
+             (llm/rewrite.py). No earlier turns: no model call, the question is used as typed
   plan       LLM interprets the question; code compiles it and decides the route (llm/semantic_query.py)
   run        each part's compiled SQL through the read-only guardrail + DuckDB; then CODE checks
              whether the result needs more than one view (llm/analyst.py: analysis_triggers)
@@ -28,7 +30,7 @@ follow-ups it asked and why; every supporting part keeps its own query and SQL (
 The DuckDB connection is HARDENED when the Assistant is created (guardrails.py): no file, network,
 ATTACH or COPY access, locked so SQL cannot undo it. Load data before creating the Assistant.
 
-Not here yet (later parts): resuming the conversation after a clarifying question.
+The Assistant keeps no chat itself: the caller passes the earlier turns to ask(history=...).
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from pharmasql.guardrails import harden_connection
 from pharmasql.llm.analyst import Analyst, AnalystDecision, FollowUp, analysis_triggers, suggestion_text
 from pharmasql.llm.answer import Section, format_table, write_answer
 from pharmasql.llm.fallback import FallbackResult, FallbackSQLWriter
+from pharmasql.llm.rewrite import QuestionRewriter, Turn
 from pharmasql.llm.semantic_query import Plan, SemanticQueryGenerator, VotingPlanner, describe_data_range
 from pharmasql.semantic.loader import load_layer
 from pharmasql.semantic.models import SemanticLayer
@@ -90,7 +93,8 @@ class Analysis(BaseModel):
 
 
 class Answer(BaseModel):
-    question: str
+    question: str                    # as the user typed it
+    understood_as: str | None = None # follow-ups: the complete question that was answered
     route: AnswerRoute
     status: Status
     text: str
@@ -101,7 +105,11 @@ class Answer(BaseModel):
 
 
 class State(TypedDict, total=False):
-    question: str
+    asked: str                       # what the user typed
+    history: list[Turn]
+    question: str                    # the complete question every later step works on
+    understood_as: str | None
+    rewrite_error: str | None
     analyst_on: bool
     plan: Plan
     fallback: FallbackResult
@@ -116,9 +124,10 @@ class State(TypedDict, total=False):
 
 class Assistant:
     def __init__(self, con: duckdb.DuckDBPyConnection, layer: SemanticLayer, query_model, answer_model,
-                 fallback_model=None, votes: int = 3, analyst_model=None):
+                 fallback_model=None, votes: int = 3, analyst_model=None, rewrite_model=None):
         """votes: independent plans per question; the majority route wins (llm/semantic_query.py).
-        analyst_model: enables the analyst step for flagged questions; None turns it off."""
+        analyst_model: enables the analyst step for flagged questions; None turns it off.
+        rewrite_model: enables follow-up questions (ask(history=...))."""
         self.con = harden_connection(con)
         self.layer = layer
         self.data_range = describe_data_range(con, layer)
@@ -128,30 +137,36 @@ class Assistant:
         self.answer_model = answer_model
         self.fallback = FallbackSQLWriter(con, layer, fallback_model, self.data_range) if fallback_model else None
         self.analyst = Analyst(analyst_model, layer) if analyst_model else None
+        self.rewriter = QuestionRewriter(rewrite_model) if rewrite_model else None
         self.graph = self._build_graph()
 
     @classmethod
     def from_files(cls, data_files: list[Path], layer_path: Path, query_model, answer_model,
-                   fallback_model=None, votes: int = 3, analyst_model=None) -> Assistant:
+                   fallback_model=None, votes: int = 3, analyst_model=None, rewrite_model=None) -> Assistant:
         from pharmasql.ingest import connect, load_files
 
         con = connect()
         load_files(data_files, con)
-        return cls(con, load_layer(layer_path), query_model, answer_model, fallback_model, votes, analyst_model)
+        return cls(con, load_layer(layer_path), query_model, answer_model, fallback_model, votes, analyst_model,
+                   rewrite_model)
 
-    def ask(self, question: str, analyst: bool = False) -> Answer:
+    def ask(self, question: str, analyst: bool = False, history: list[Turn] | None = None) -> Answer:
         """analyst: run the analyst step for this question if code triggers fire. Off by default;
-        when triggers fire with it off, the Answer carries a one-line suggestion to turn it on."""
-        return self.graph.invoke({"question": question, "analyst_on": analyst})["answer"]
+        when triggers fire with it off, the Answer carries a one-line suggestion to turn it on.
+        history: earlier turns of this chat, oldest first, so follow-ups like "What about Q1?" work."""
+        if history and self.rewriter is None:
+            raise ValueError("follow-up questions need a rewrite_model")
+        return self.graph.invoke({"asked": question, "history": history or [], "analyst_on": analyst})["answer"]
 
     # ---- the graph ------------------------------------------------------------------------------
     def _build_graph(self):
         g = StateGraph(State)
-        for name, node in [("plan", self._plan), ("run", self._run), ("fallback", self._fallback),
+        for name, node in [("rewrite", self._rewrite), ("plan", self._plan), ("run", self._run), ("fallback", self._fallback),
                            ("analyst", self._analyst), ("follow_up", self._follow_up),
                            ("answer", self._answer), ("respond", self._respond)]:
             g.add_node(name, node)
-        g.add_edge(START, "plan")
+        g.add_edge(START, "rewrite")
+        g.add_edge("rewrite", "plan")
         g.add_conditional_edges("plan", self._after_plan, ["run", "fallback", "respond"])
         g.add_conditional_edges("run", self._after_run, ["analyst", "answer", "respond"])
         g.add_conditional_edges("analyst", lambda s: "follow_up" if s["decision"].follow_ups else "answer",
@@ -175,6 +190,12 @@ class Assistant:
             return "respond"
         wanted = state.get("triggers") and self.analyst is not None and state.get("analyst_on")
         return "analyst" if wanted else "answer"
+
+    def _rewrite(self, state: State) -> State:
+        if not state["history"]:
+            return {"question": state["asked"]}
+        r = self.rewriter.rewrite(state["asked"], state["history"])
+        return {"question": r.question, "understood_as": r.understood_as, "rewrite_error": r.error}
 
     def _plan(self, state: State) -> State:
         return {"plan": self.planner.plan(state["question"])}
@@ -242,8 +263,13 @@ class Assistant:
         offer = (suggestion_text(analysis.triggers)
                  if analysis.triggers and self.analyst is not None and not state.get("analyst_on") else None)
         analysis.suggested = offer is not None
-        return {"answer": Answer(question=state["question"], route=route, status="answered", text=text,
-                                 parts=parts, analysis=analysis, suggestion=offer, errors=plan.errors)}
+        return {"answer": Answer(question=state["asked"], understood_as=state.get("understood_as"), route=route,
+                                 status="answered", text=text, parts=parts, analysis=analysis, suggestion=offer,
+                                 errors=self._rewrite_errors(state) + plan.errors)}
+
+    @staticmethod
+    def _rewrite_errors(state: State) -> list[str]:
+        return [state["rewrite_error"]] if state.get("rewrite_error") else []
 
     def _analysis_record(self, state: State) -> Analysis:
         decision = state.get("decision")
@@ -254,7 +280,7 @@ class Assistant:
 
     def _respond(self, state: State) -> State:
         plan, fb = state["plan"], state.get("fallback")
-        errors = plan.errors + ([state["error"]] if state.get("error") else [])
+        errors = self._rewrite_errors(state) + plan.errors + ([state["error"]] if state.get("error") else [])
         if fb is not None:  # the fallback ran but did not answer
             errors += fb.errors
             if fb.status == "cannot_answer":
@@ -266,7 +292,8 @@ class Assistant:
         else:
             route, status = plan.route, plan.route
             text = plan.message or "I could not answer this question."
-        return {"answer": Answer(question=state["question"], route=route, status=status, text=text, errors=errors)}
+        return {"answer": Answer(question=state["asked"], understood_as=state.get("understood_as"), route=route,
+                                 status=status, text=text, errors=errors)}
 
     # ---- weeks per period: counted from the data, used for flags and per-week rates -------------
     def _weeks_by_period(self, query: SemanticQuery, result: QueryResult) -> dict[dt.date, int] | None:

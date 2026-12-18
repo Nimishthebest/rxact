@@ -17,6 +17,8 @@ python scripts/run_eval.py --system semantic           # score the governed path
 python scripts/run_eval.py --system assistant          # whole pipeline: routing + SQL + answers graded by the judge
 python scripts/ask.py --show-sql "What was Glucavex market share by region in Q2 2026?"
 python scripts/run_eval.py --system assistant --golden evals/golden/immunology.yaml   # same pipeline, other dataset
+python scripts/ask.py                                  # interactive chat: "What about Q1?" works; "new" starts over
+python scripts/run_eval.py --system assistant --golden evals/golden/diabetes_followups.yaml   # chat follow-ups
 python scripts/ask.py --dataset immunology "Dermavio market share by region in Q2 2026?"
 python scripts/draft_layer.py --dataset immunology --compare semantic_layers/immunology.yaml   # copilot draft for review
 python scripts/serve.py                                # API on 127.0.0.1:8000 (try it at /docs); local only, no auth yet
@@ -34,14 +36,16 @@ src/pharmasql/            the application
   semantic/values.py      value index from the data: real values, "did you mean", spelling variants
   llm/semantic_query.py   question -> Plan: Haiku interprets, code compiles and routes (semantic / decompose /
                           clarify / refuse / unsupported), one retry on compiler errors
+  llm/rewrite.py          chat follow-ups: "What about Q1?" + earlier turns -> one complete question, shown to the
+                          user as "Understood as"; complete questions pass through unchanged
   llm/answer.py           result table -> plain-English answer (numbers pre-formatted, assumptions stated)
   llm/fallback.py         SQL fallback: Sonnet writes SQL for questions outside the layer (schema + definitions + values)
   llm/analyst.py          analyst step: code triggers decide when; Sonnet proposes up to 2 follow-up questions
   llm/copilot.py          layer copilot: Sonnet drafts a semantic layer from the profile + open questions for a
                           person; code checks the draft against the data and sends problems back
   guardrails.py           hardens DuckDB: no file / network / ATTACH / COPY access, locked against SQL
-  assistant.py            LangGraph pipeline: plan -> run -> [analyst -> follow_up] -> answer, or a fixed reply
-  api.py                  FastAPI: /health, /datasets, /ask; CORS for Lovable + localhost only
+  assistant.py            LangGraph pipeline: rewrite -> plan -> run -> [analyst -> follow_up] -> answer, or a fixed reply
+  api.py                  FastAPI: /health, /datasets, /ask (the browser sends the chat's earlier turns); CORS for Lovable + localhost only
   semantic/issues.py      typed compiler problems (no_join_path, unknown_value) the router decides from
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
   compiler/windows.py     time windows: fixed dates, last N, YTD/QTD/MTD, previous period / last year

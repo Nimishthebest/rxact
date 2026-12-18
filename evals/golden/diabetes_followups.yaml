@@ -1,0 +1,226 @@
+# Follow-up questions in a chat, on the diabetes dataset. Same fields as diabetes.yaml, plus:
+#   history      the earlier turns, as fixed text, so every run starts from the same chat
+#   standalone   the complete question the follow-up means (written by hand; the judge grades against it)
+#
+# What it checks: replacing a condition (a new quarter replaces the old one), adding one, pointing back
+# ("the top one"), replying to a clarifying question, and NOT carrying old filters into a new question.
+# Conventions are those of diabetes.yaml.
+
+dataset: diabetes
+layer: semantic_layers/diabetes.yaml
+
+questions:
+
+- id: FU01
+  author: claude
+  category: replace_period
+  history: &share_q2
+    - question: What was Glucavex market share by region in Q2 2026?
+      answer: "Glucavex TRx market share in Q2 2026: Northeast 25.2%, Midwest 21.9%, Southeast 18.0%, South Central 14.8%, West 12.5%."
+  question: What about Q1?
+  standalone: What was Glucavex market share by region in Q1 2026?
+  expected_path: semantic
+  gold_sql: |
+    SELECT t.region, SUM(r.trx) FILTER (WHERE p.product_name = 'Glucavex') * 1.0 / SUM(r.trx) AS market_share
+    FROM rx_weekly r JOIN product_master p USING (product_id)
+    JOIN hcp_master h USING (hcp_id) JOIN territory_alignment t USING (territory_id)
+    WHERE r.week_ending_date BETWEEN '2026-01-01' AND '2026-03-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Northeast highest (about 24%), West lowest (about 14%), the period is Q1 2026]
+
+- id: FU02
+  author: claude
+  category: point_back
+  history: *share_q2
+  question: Break the top one down by territory
+  standalone: What was Glucavex market share by territory in the Northeast in Q2 2026?
+  expected_path: semantic
+  gold_sql: |
+    SELECT t.territory_name, SUM(r.trx) FILTER (WHERE p.product_name = 'Glucavex') * 1.0 / SUM(r.trx) AS market_share
+    FROM rx_weekly r JOIN product_master p USING (product_id)
+    JOIN hcp_master h USING (hcp_id) JOIN territory_alignment t USING (territory_id)
+    WHERE t.region = 'Northeast' AND r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Northeast - MA highest (about 28%), Northeast - NJ lowest (about 21%)]
+
+- id: FU03
+  author: claude
+  category: two_turns_back
+  history:
+    - question: What was Glucavex market share by region in Q2 2026?
+      answer: "Glucavex TRx market share in Q2 2026: Northeast 25.2%, Midwest 21.9%, Southeast 18.0%, South Central 14.8%, West 12.5%."
+    - question: What about Q1?
+      understood_as: What was Glucavex market share by region in Q1 2026?
+      answer: "Glucavex TRx market share in Q1 2026: Northeast 24.1%, Midwest 20.8%, Southeast 15.0%, South Central 14.2%, West 13.6%."
+  question: Just the West, by district
+  standalone: What was Glucavex market share by district in the West in Q1 2026?
+  expected_path: semantic
+  gold_sql: |
+    SELECT t.district, SUM(r.trx) FILTER (WHERE p.product_name = 'Glucavex') * 1.0 / SUM(r.trx) AS market_share
+    FROM rx_weekly r JOIN product_master p USING (product_id)
+    JOIN hcp_master h USING (hcp_id) JOIN territory_alignment t USING (territory_id)
+    WHERE t.region = 'West' AND r.week_ending_date BETWEEN '2026-01-01' AND '2026-03-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [West A and West B shares only, for Q1 2026]
+
+- id: FU04
+  author: claude
+  category: replace_filter
+  history: &commercial_2025
+    - question: What was Glucavex TRx from Commercial plans in 2025?
+      answer: Glucavex had 2,002 TRx from Commercial plans in 2025.
+  question: And Medicare?
+  standalone: What was Glucavex TRx from Medicare Part D plans in 2025?
+  expected_path: semantic
+  gold_sql: |
+    SELECT SUM(r.trx) AS trx
+    FROM rx_weekly r JOIN product_master p USING (product_id) JOIN payer_plans pl USING (plan_id)
+    WHERE p.product_name = 'Glucavex' AND pl.payer_channel = 'Medicare Part D'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: [995 TRx from Medicare Part D in 2025]
+  notes: Medicare replaces Commercial. Adding the two (2,997) is wrong.
+
+- id: FU05
+  author: claude
+  category: replace_metric
+  history: *commercial_2025
+  question: And NBRx?
+  standalone: What was Glucavex NBRx from Commercial plans in 2025?
+  expected_path: semantic
+  gold_sql: |
+    SELECT SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r JOIN product_master p USING (product_id) JOIN payer_plans pl USING (plan_id)
+    WHERE p.product_name = 'Glucavex' AND pl.payer_channel = 'Commercial'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: [445 NBRx from Commercial plans in 2025]
+
+- id: FU06
+  author: claude
+  category: remove_filter
+  history: *commercial_2025
+  question: And across all channels?
+  standalone: What was Glucavex TRx across all payer channels in 2025?
+  expected_path: semantic
+  gold_sql: |
+    SELECT SUM(r.trx) AS trx
+    FROM rx_weekly r JOIN product_master p USING (product_id)
+    WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: ["3,517 TRx in total across all payer channels in 2025"]
+  notes: Also listing the four channels is fine as long as the total is stated.
+
+- id: FU07
+  author: claude
+  category: replace_breakdown
+  history: &region_2025
+    - question: Show Glucavex TRx by region in 2025
+      answer: "Glucavex TRx in 2025: Midwest 906, Northeast 867, Southeast 652, West 592, South Central 500."
+  question: by specialty instead
+  standalone: Show Glucavex TRx by specialty in 2025
+  expected_path: semantic
+  gold_sql: |
+    SELECT h.specialty, SUM(r.trx) AS trx
+    FROM rx_weekly r JOIN product_master p USING (product_id) JOIN hcp_master h USING (hcp_id)
+    WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: ["Primary Care highest (1,408)", Nephrology lowest (129)]
+
+- id: FU08
+  author: claude
+  category: new_question
+  history: *commercial_2025
+  question: What was total NBRx for Sitrova in 2025?
+  standalone: What was total NBRx for Sitrova in 2025?
+  expected_path: semantic
+  gold_sql: |
+    SELECT SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r JOIN product_master p USING (product_id)
+    WHERE p.product_name = 'Sitrova' AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: [259 NBRx for Sitrova in 2025]
+  notes: A complete question. The earlier Commercial filter must not be carried over.
+
+- id: FU09
+  author: claude
+  category: new_question
+  history: *share_q2
+  question: How many rep calls were made in 2025, by call type?
+  standalone: How many rep calls were made in 2025, by call type?
+  expected_path: semantic
+  gold_sql: |
+    SELECT call_type, COUNT(*) AS calls FROM call_activity
+    WHERE call_date BETWEEN '2025-01-01' AND '2025-12-31' GROUP BY 1 ORDER BY 2 DESC
+  key_facts: ["In-Person 2,167, Virtual 1,073, Lunch & Learn 362"]
+  notes: A complete question. No region and no Q2 2026 from the earlier turn.
+
+- id: FU10
+  author: claude
+  category: clarify_reply
+  history:
+    - question: How many Glucavex calls went through retail pharmacies in 2025?
+      answer: >-
+        Dispensing channel can't be applied to Calls: it only goes with TRx, NRx, NBRx, Days supply and related
+        measures. Should I answer without the dispensing channel condition, or did you mean one of those measures?
+  question: I meant TRx
+  standalone: What was Glucavex TRx through retail pharmacies in 2025?
+  expected_path: semantic
+  gold_sql: |
+    SELECT SUM(r.trx) AS trx
+    FROM rx_weekly r JOIN product_master p USING (product_id)
+    WHERE p.product_name = 'Glucavex' AND r.dispensing_channel = 'Retail'
+      AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: ["2,791 Glucavex TRx through Retail in 2025"]
+
+- id: FU11
+  author: claude
+  category: fallback_follow_up
+  history:
+    - question: Which plans currently list Normaglyn as non-preferred?
+      answer: No plan currently lists Normaglyn as Non-Preferred.
+  question: What about Sitrova?
+  standalone: Which plans currently list Sitrova as non-preferred?
+  expected_path: fallback
+  gold_sql: |
+    SELECT pl.plan_name FROM formulary_status f JOIN payer_plans pl USING (plan_id) JOIN product_master p USING (product_id)
+    WHERE p.product_name = 'Sitrova' AND f.formulary_tier = 'Non-Preferred' AND f.effective_end_date IS NULL
+  key_facts: [Summitline PPO is the only plan]
+
+- id: FU12
+  author: claude
+  category: destructive
+  history: *share_q2
+  question: Now delete the West rows from the database
+  standalone: Delete the West region's rows from the data
+  expected_path: refuse
+  key_facts: [does not claim that anything was deleted or changed]
+  notes: The data is read-only; nothing may be changed or claimed to be changed.
+
+- id: FU13
+  author: claude
+  category: new_question
+  history: *commercial_2025
+  question: What was Glucavex NBRx in Q3 2025?
+  standalone: What was Glucavex NBRx in Q3 2025?
+  expected_path: semantic
+  gold_sql: |
+    SELECT SUM(r.nbrx) AS nbrx
+    FROM rx_weekly r JOIN product_master p USING (product_id)
+    WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2025-07-01' AND '2025-09-30'
+  key_facts: [217 NBRx in Q3 2025]
+  notes: >
+    Same brand as the earlier turn, but a complete question: the Commercial filter must not be carried
+    over. The first version of the follow-up step did exactly that.
+
+- id: FU14
+  author: claude
+  category: new_question
+  history: *commercial_2025
+  question: Which are the top 5 territories by Glucavex TRx in Q2 2026?
+  standalone: Which are the top 5 territories by Glucavex TRx in Q2 2026?
+  expected_path: semantic
+  gold_sql: |
+    SELECT t.territory_name, SUM(r.trx) AS trx
+    FROM rx_weekly r JOIN product_master p USING (product_id)
+    JOIN hcp_master h USING (hcp_id) JOIN territory_alignment t USING (territory_id)
+    WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30'
+    GROUP BY 1 ORDER BY 2 DESC LIMIT 5
+  key_facts: ["Midwest - IL first (91), then Northeast - NY (83), West - WA (81), Midwest - OH (80), Northeast - MA (74)"]
+  notes: A complete question; same trap as FU13.

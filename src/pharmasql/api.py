@@ -7,7 +7,7 @@ Who calls it:   scripts/serve.py runs it on 127.0.0.1; tests use create_app() wi
 Endpoints
   GET  /health      liveness check
   GET  /datasets    datasets that have data AND an approved semantic layer (drafts never appear)
-  POST /ask         {dataset, question, analyst} -> AskResponse
+  POST /ask         {dataset, question, analyst, history} -> AskResponse
   GET  /docs        interactive test page; /openapi.json is the spec a UI builder can read
 
 Design choices
@@ -15,13 +15,15 @@ Design choices
   Its DuckDB connection is hardened by the Assistant, as everywhere else.
 - Requests run in FastAPI's thread pool; the Assistant uses a cursor per query, so parallel questions
   are fine (the evals already ask in parallel).
+- Follow-ups: the browser sends the chat's earlier turns with each question (history). The server stores
+  no chats, so nothing expires or leaks between users, and "New chat" is just an empty history.
 - CORS: only Lovable's domains and localhost may call the API from a browser. Chrome also asks before a
   public site may reach localhost (Private Network Access); the reply allows it for those origins only.
 - Errors: a failed question still returns 200 with status "failed" (that is an answer). An exception
   returns 500 with a short message; details go to the server log, never to the browser.
 - The Anthropic key stays in the server's .env. Nothing in a response reveals it.
 
-Not here yet: authentication, rate limits, file upload / copilot drafts, conversation memory.
+Not here yet: authentication, rate limits, file upload / copilot drafts.
 """
 
 from __future__ import annotations
@@ -40,6 +42,8 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from pharmasql.llm.rewrite import MAX_TURNS, Turn
 
 log = logging.getLogger("pharmasql.api")
 
@@ -96,7 +100,7 @@ def default_sources(root: Path | None = None) -> list[DatasetSource]:
 
             return Assistant.from_files(sorted(data_dir.iterdir()), layer, chat_model("semantic_query"),
                                         chat_model("answer"), fallback_model=chat_model("sql_fallback"),
-                                        analyst_model=chat_model("analyst"))
+                                        analyst_model=chat_model("analyst"), rewrite_model=chat_model("rewrite"))
         return build
 
     return [DatasetSource(name, layer, builder(data_dir, layer)) for name, data_dir, layer in discover_datasets(root)]
@@ -108,6 +112,8 @@ class AskRequest(BaseModel):
     dataset: str = Field("diabetes", examples=["diabetes"])
     question: str = Field(min_length=1, max_length=1000, examples=["What was Glucavex market share by region in Q2 2026?"])
     analyst: bool = Field(False, description="Analyst mode: may add up to 2 supporting follow-up questions")
+    history: list[Turn] = Field([], description="Earlier turns of this chat on the same dataset, oldest first; only "
+                                                f"the last {MAX_TURNS} are used. Empty = new chat")
 
 
 class PartOut(BaseModel):
@@ -136,7 +142,8 @@ class AnalysisOut(BaseModel):
 
 class AskResponse(BaseModel):
     dataset: str
-    question: str
+    question: str = Field(description="as the user typed it")
+    understood_as: str | None = Field(None, description="follow-ups: the complete question that was answered")
     route: str = Field(description="semantic, decompose, fallback, clarify, refuse, unsupported or failed")
     status: str = Field(description="answered, clarify, refuse, unsupported or failed")
     answer: str
@@ -171,8 +178,9 @@ def to_response(dataset: str, answer, data_range: str, seconds: float) -> AskRes
     a = answer.analysis
     analysis = AnalysisOut(ran=a.ran, suggested=a.suggested, triggers=a.triggers, reason=a.reason,
                            follow_ups=a.follow_ups, skipped=a.skipped, summary=a.describe())
-    return AskResponse(dataset=dataset, question=answer.question, route=answer.route, status=answer.status,
-                       answer=answer.text, suggestion=answer.suggestion, analysis=analysis, parts=parts,
+    return AskResponse(dataset=dataset, question=answer.question, understood_as=answer.understood_as,
+                       route=answer.route, status=answer.status, answer=answer.text,
+                       suggestion=answer.suggestion, analysis=analysis, parts=parts,
                        data_range=data_range, seconds=round(seconds, 2))
 
 
@@ -229,7 +237,7 @@ def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[s
         started = time.perf_counter()
         try:
             assistant = source.assistant()
-            answer = assistant.ask(req.question.strip(), analyst=req.analyst)
+            answer = assistant.ask(req.question.strip(), analyst=req.analyst, history=req.history)
         except Exception:  # noqa: BLE001 - full details in the server log only
             log.exception("ask failed (dataset=%s)", req.dataset)
             raise HTTPException(500, "The assistant hit an internal error; see the server log.") from None

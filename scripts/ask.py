@@ -1,7 +1,8 @@
 """Ask a dataset a question from the terminal (diabetes by default).
 
     python scripts/ask.py "What was Glucavex market share by region in Q2 2026?"
-    python scripts/ask.py                     # interactive: type questions, empty line to quit
+    python scripts/ask.py                     # interactive chat: follow-ups work ("What about Q1?");
+                                              # "new" starts a new chat, empty line quits
     python scripts/ask.py --show-sql "..."    # also print the SemanticQuery and SQL of every part
     python scripts/ask.py --analyst "..."     # analyst mode on for every question
     python scripts/ask.py --dataset immunology "..."   # any dataset with data/sample/<name> + semantic_layers/<name>.yaml
@@ -20,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def show(answer, show_sql: bool) -> None:
+    if answer.understood_as:
+        print(f"\nUnderstood as: {answer.understood_as}")
     print(f"\n{answer.text}\n")
     print(f"[route: {answer.route}]  [{answer.analysis.describe()}]")
     if show_sql:
@@ -48,6 +51,7 @@ def main() -> None:
 
     from pharmasql.assistant import Assistant
     from pharmasql.config import chat_model
+    from pharmasql.llm.rewrite import Turn
 
     load_dotenv(ROOT / ".env")
     data_dir = ROOT / "data" / "sample" / args.dataset
@@ -55,7 +59,8 @@ def main() -> None:
         raise SystemExit(f"{data_dir} not found: run scripts/generate_synthetic_data.py first")
     assistant = Assistant.from_files(sorted(data_dir.iterdir()), ROOT / "semantic_layers" / f"{args.dataset}.yaml",
                                      chat_model("semantic_query"), chat_model("answer"),
-                                     fallback_model=chat_model("sql_fallback"), analyst_model=chat_model("analyst"))
+                                     fallback_model=chat_model("sql_fallback"), analyst_model=chat_model("analyst"),
+                                     rewrite_model=chat_model("rewrite"))
 
     if args.question:
         answer = assistant.ask(args.question, analyst=args.analyst)
@@ -63,11 +68,18 @@ def main() -> None:
         if answer.suggestion:
             print('(To include it: python scripts/ask.py --analyst "your question")')
         return
+    history: list[Turn] = []
     while (question := input("question> ").strip()):
-        answer = assistant.ask(question, analyst=args.analyst)
+        if question.lower() == "new":
+            history = []
+            print("(new chat)")
+            continue
+        answer = assistant.ask(question, analyst=args.analyst, history=history)
         show(answer, args.show_sql)
         if answer.suggestion and input("Run again with analyst mode? [y/N] ").strip().lower() == "y":
-            show(assistant.ask(question, analyst=True), args.show_sql)
+            answer = assistant.ask(question, analyst=True, history=history)
+            show(answer, args.show_sql)
+        history.append(Turn(question=question, understood_as=answer.understood_as, answer=answer.text))
 
 
 if __name__ == "__main__":

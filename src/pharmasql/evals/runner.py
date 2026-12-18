@@ -14,6 +14,8 @@ Scores
 - answer_quality            (systems that return answer text, with a judge) mean share of key_facts
   answer_quality_<path>     the judge marks as met; also split by expected_path. See judge.py.
 Items without gold SQL (refuse) are listed but not scored for SQL; routing and answers still are.
+Items with a history (follow-ups like "What about Q1?") are asked with those earlier turns; the judge sees
+the item's standalone question, written by hand, never the system's own rewriting of it.
 For clarify / decompose items the gold SQL is the *primary reading*, so a miss there is softer:
 answer_quality is the better measure for them.
 """
@@ -28,6 +30,8 @@ from pathlib import Path
 import duckdb
 import yaml
 from pydantic import BaseModel
+
+from pharmasql.llm.rewrite import Turn
 
 from .compare import Comparison, evaluate_sql
 from .judge import AnswerJudge, Judgement
@@ -46,7 +50,8 @@ class SystemOutput(BaseModel):
     notes: str | None = None    # anything worth logging per question, e.g. what the analyst did
 
 
-System = Callable[[str], "str | None | SystemOutput"]
+# question -> output; follow-up items also pass history=[Turn, ...]
+System = Callable[..., "str | None | SystemOutput"]
 
 
 class GoldenItem(BaseModel):
@@ -58,6 +63,8 @@ class GoldenItem(BaseModel):
     key_facts: list[str] = []
     notes: str | None = None
     author: str = ""
+    history: list[Turn] = []        # follow-ups: the earlier turns of the chat, fixed text
+    standalone: str | None = None   # follow-ups: the complete question it should be understood as
 
 
 class ItemResult(BaseModel):
@@ -111,7 +118,7 @@ def run_eval(system: System, items: list[GoldenItem], con: duckdb.DuckDBPyConnec
     def generate(item: GoldenItem) -> tuple[SystemOutput, str | None, float]:
         start = time.perf_counter()
         try:
-            out = system(item.question)
+            out = system(item.question, history=item.history) if item.history else system(item.question)
             out = out if isinstance(out, SystemOutput) else SystemOutput(sql=out)
             return out, None, time.perf_counter() - start
         except Exception as e:  # noqa: BLE001 - an API failure is a result, not a crash
@@ -138,7 +145,7 @@ def run_eval(system: System, items: list[GoldenItem], con: duckdb.DuckDBPyConnec
             if not r.answer or not item.key_facts:
                 return
             try:
-                r.judgement = judge.judge(item.question, r.answer, item.key_facts, item.notes)
+                r.judgement = judge.judge(item.standalone or item.question, r.answer, item.key_facts, item.notes)
             except Exception as e:  # noqa: BLE001 - a judge failure is recorded, not fatal
                 r.judge_error = f"{type(e).__name__}: {e}"
 

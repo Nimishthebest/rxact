@@ -2,6 +2,7 @@
 provider: anthropic
 jobs:
   semantic_query: claude-haiku-5-5     # question -> SemanticQuery JSON (every question; small model, test vs Sonnet)
+  rewrite: claude-haiku-5-5            # follow-ups in a chat -> one complete question (only when there is earlier chat)
   answer: claude-haiku-5-5             # write the final answer from the result table
   sql_fallback: claude-sonnet-5-5      # LLM-written SQL for questions the compiler can't express
   analyst: claude-sonnet-5-5           # proposes up to 2 follow-up questions when code triggers fire (hard questions only)
