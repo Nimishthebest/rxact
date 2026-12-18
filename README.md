@@ -19,6 +19,7 @@ python scripts/ask.py --show-sql "What was Glucavex market share by region in Q2
 python scripts/run_eval.py --system assistant --golden evals/golden/immunology.yaml   # same pipeline, other dataset
 python scripts/ask.py --dataset immunology "Dermavio market share by region in Q2 2026?"
 python scripts/draft_layer.py --dataset immunology --compare semantic_layers/immunology.yaml   # copilot draft for review
+python scripts/serve.py                                # API on 127.0.0.1:8000 (try it at /docs); local only, no auth yet
 mlflow ui                                              # compare runs in the "pharma-semantic-sql" experiment
 ```
 
@@ -40,6 +41,7 @@ src/pharmasql/            the application
                           person; code checks the draft against the data and sends problems back
   guardrails.py           hardens DuckDB: no file / network / ATTACH / COPY access, locked against SQL
   assistant.py            LangGraph pipeline: plan -> run -> [analyst -> follow_up] -> answer, or a fixed reply
+  api.py                  FastAPI: /health, /datasets, /ask; CORS for Lovable + localhost only
   semantic/issues.py      typed compiler problems (no_join_path, unknown_value) the router decides from
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
   compiler/windows.py     time windows: fixed dates, last N, YTD/QTD/MTD, previous period / last year
@@ -53,6 +55,7 @@ scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py
   run_eval.py             python scripts/run_eval.py --system baseline|semantic|full|assistant|gold [--model JOB|ID] [--only S01,H05]
   ask.py                  python scripts/ask.py "question" [--show-sql] [--dataset NAME]   (or no question: interactive)
+  serve.py                python scripts/serve.py [--port 8000]   runs the API on 127.0.0.1 only
   draft_layer.py          python scripts/draft_layer.py --dataset NAME [--context ...] [--compare LAYER]
                           -> semantic_layers/drafts/NAME.yaml (never used until a person saves it as NAME.yaml)
   synthdata/              market simulator + one exporter per dataset style
