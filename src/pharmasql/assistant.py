@@ -1,21 +1,27 @@
 """Ask a question, get an answer: the pipeline as a LangGraph graph.
 
-                         ┌─ semantic / decompose ─► run ─┬─ ok ─────► answer ─► END
-    START ─► plan ───────┤                                └─ error ─► respond ─► END
-                         └─ clarify / refuse / unsupported / failed ─► respond ─► END
+                         ┌─ semantic / decompose ─► run ──────┬─ ok ─────► answer ─► END
+    START ─► plan ───────┼─ unsupported / failed ─► fallback ─┤
+                         │                                     └─ no ─────► respond ─► END
+                         └─ clarify / refuse ─────────────────────────────► respond ─► END
 
-  plan     LLM interprets the question; code compiles it and decides the route (llm/semantic_query.py)
-  run      each part's SQL through the read-only guardrail + DuckDB
-  answer   LLM writes one answer from all parts' result tables (llm/answer.py)
-  respond  fixed text for every route that does not answer with numbers (no LLM: nothing invented)
+  plan      LLM interprets the question; code compiles it and decides the route (llm/semantic_query.py)
+  run       each part's compiled SQL through the read-only guardrail + DuckDB
+  fallback  Sonnet writes SQL for what the semantic layer cannot express (llm/fallback.py);
+            only when a fallback model is given, otherwise those routes go to respond
+  answer    LLM writes one answer from all parts' result tables (llm/answer.py); a fallback
+            answer always carries a fixed note that the SQL was model-written
+  respond   fixed text for every route that does not answer with numbers (no LLM: nothing invented)
+
+The DuckDB connection is HARDENED when the Assistant is created (guardrails.py): no file, network,
+ATTACH or COPY access, locked so SQL cannot undo it. Load data before creating the Assistant.
 
 What goes in:   a question
 What comes out: an Answer: the text, the route taken, and everything behind it (per part: question,
-                SemanticQuery, SQL, result table), so the user can see exactly how numbers were produced
+                SemanticQuery or fallback assumptions, SQL, result table)
 Who calls it:   scripts/ask.py today; the API later
 
-Not here yet (later parts): resuming the conversation after a clarifying question, and the SQL
-fallback for the "unsupported" route.
+Not here yet (later parts): resuming the conversation after a clarifying question.
 """
 
 from __future__ import annotations
@@ -28,26 +34,31 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
 from pharmasql.evals.compare import QueryResult, run_query
+from pharmasql.guardrails import harden_connection
 from pharmasql.llm.answer import Section, write_answer
-from pharmasql.llm.semantic_query import Plan, Route, SemanticQueryGenerator, describe_data_range
+from pharmasql.llm.fallback import FallbackResult, FallbackSQLWriter
+from pharmasql.llm.semantic_query import Plan, SemanticQueryGenerator, describe_data_range
 from pharmasql.semantic.loader import load_layer
 from pharmasql.semantic.models import SemanticLayer
 from pharmasql.semantic.query import SemanticQuery
 from pharmasql.semantic.values import build_value_index
 
 Status = Literal["answered", "clarify", "refuse", "unsupported", "failed"]
+AnswerRoute = Literal["semantic", "decompose", "fallback", "clarify", "refuse", "unsupported", "failed"]
 
 
 class PartResult(BaseModel):
     question: str
-    query: SemanticQuery
+    source: Literal["semantic", "fallback"] = "semantic"
+    query: SemanticQuery | None = None      # None when the fallback wrote the SQL
+    assumptions: list[str] = []             # fallback: choices the SQL writer made
     sql: str
     result: QueryResult
 
 
 class Answer(BaseModel):
     question: str
-    route: Route
+    route: AnswerRoute
     status: Status
     text: str
     parts: list[PartResult] = []
@@ -57,27 +68,31 @@ class Answer(BaseModel):
 class State(TypedDict, total=False):
     question: str
     plan: Plan
+    fallback: FallbackResult
     parts: list[PartResult]
     error: str
     answer: Answer
 
 
 class Assistant:
-    def __init__(self, con: duckdb.DuckDBPyConnection, layer: SemanticLayer, query_model, answer_model):
-        self.con = con
+    def __init__(self, con: duckdb.DuckDBPyConnection, layer: SemanticLayer, query_model, answer_model,
+                 fallback_model=None):
+        self.con = harden_connection(con)
         self.layer = layer
         self.data_range = describe_data_range(con, layer)
         self.planner = SemanticQueryGenerator(layer, build_value_index(con, layer), query_model, self.data_range)
         self.answer_model = answer_model
+        self.fallback = FallbackSQLWriter(con, layer, fallback_model, self.data_range) if fallback_model else None
         self.graph = self._build_graph()
 
     @classmethod
-    def from_files(cls, data_files: list[Path], layer_path: Path, query_model, answer_model) -> Assistant:
+    def from_files(cls, data_files: list[Path], layer_path: Path, query_model, answer_model,
+                   fallback_model=None) -> Assistant:
         from pharmasql.ingest import connect, load_files
 
         con = connect()
         load_files(data_files, con)
-        return cls(con, load_layer(layer_path), query_model, answer_model)
+        return cls(con, load_layer(layer_path), query_model, answer_model, fallback_model)
 
     def ask(self, question: str) -> Answer:
         return self.graph.invoke({"question": question})["answer"]
@@ -87,18 +102,35 @@ class Assistant:
         g = StateGraph(State)
         g.add_node("plan", self._plan)
         g.add_node("run", self._run)
+        g.add_node("fallback", self._fallback)
         g.add_node("answer", self._answer)
         g.add_node("respond", self._respond)
         g.add_edge(START, "plan")
-        g.add_conditional_edges("plan", lambda s: "run" if s["plan"].route in ("semantic", "decompose") else "respond",
-                                ["run", "respond"])
+        g.add_conditional_edges("plan", self._after_plan, ["run", "fallback", "respond"])
         g.add_conditional_edges("run", lambda s: "respond" if s.get("error") else "answer", ["answer", "respond"])
+        g.add_conditional_edges("fallback", lambda s: "answer" if s.get("parts") else "respond", ["answer", "respond"])
         g.add_edge("answer", END)
         g.add_edge("respond", END)
         return g.compile()
 
+    def _after_plan(self, state: State) -> str:
+        route = state["plan"].route
+        if route in ("semantic", "decompose"):
+            return "run"
+        if route in ("unsupported", "failed") and self.fallback is not None:
+            return "fallback"
+        return "respond"
+
     def _plan(self, state: State) -> State:
         return {"plan": self.planner.plan(state["question"])}
+
+    def _fallback(self, state: State) -> State:
+        res = self.fallback.answer(state["question"])
+        if res.status != "answered":
+            return {"fallback": res}
+        part = PartResult(question=state["question"], source="fallback", assumptions=res.assumptions,
+                          sql=res.sql, result=res.result)
+        return {"fallback": res, "parts": [part]}
 
     def _run(self, state: State) -> State:
         parts = []
@@ -111,20 +143,29 @@ class Assistant:
 
     def _answer(self, state: State) -> State:
         plan, parts = state["plan"], state["parts"]
-        sections = [Section(p.question, p.query, p.result, self.weeks_per_period(p.query, p.result)) for p in parts]
+        sections = [Section(p.question, p.query, p.result,
+                            self.weeks_per_period(p.query, p.result) if p.query else None, p.assumptions)
+                    for p in parts]
         text = write_answer(state["question"], sections, self.layer, self.data_range, self.answer_model)
-        return {"answer": Answer(question=state["question"], route=plan.route, status="answered", text=text,
+        route = "fallback" if state.get("fallback") else plan.route
+        return {"answer": Answer(question=state["question"], route=route, status="answered", text=text,
                                  parts=parts, errors=plan.errors)}
 
     def _respond(self, state: State) -> State:
-        plan = state["plan"]
-        if state.get("error"):
-            status, text = "failed", state["error"]
+        plan, fb = state["plan"], state.get("fallback")
+        errors = plan.errors + ([state["error"]] if state.get("error") else [])
+        if fb is not None:  # the fallback ran but did not answer
+            errors += fb.errors
+            if fb.status == "cannot_answer":
+                route, status, text = "fallback", "refuse", f"The data cannot answer this: {fb.reason}"
+            else:
+                route, status, text = "fallback", "failed", f"I could not write a working query for this: {fb.reason}"
+        elif state.get("error"):
+            route, status, text = plan.route, "failed", state["error"]
         else:
-            status = "failed" if plan.route == "failed" else plan.route
+            route, status = plan.route, plan.route
             text = plan.message or "I could not answer this question."
-        return {"answer": Answer(question=state["question"], route=plan.route, status=status, text=text,
-                                 errors=plan.errors + ([state["error"]] if state.get("error") else []))}
+        return {"answer": Answer(question=state["question"], route=route, status=status, text=text, errors=errors)}
 
     # ---- helpers --------------------------------------------------------------------------------
     def weeks_per_period(self, query: SemanticQuery, result: QueryResult) -> dict[str, int] | None:

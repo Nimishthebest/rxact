@@ -19,8 +19,11 @@ def show(answer, show_sql: bool) -> None:
     print(f"[route: {answer.route}]")
     if show_sql:
         for k, part in enumerate(answer.parts, 1):
-            print(f"\n--- Part {k}: {part.question}")
-            print(part.query.model_dump_json(exclude_defaults=True, indent=2))
+            print(f"\n--- Part {k} ({part.source}): {part.question}")
+            if part.query is not None:
+                print(part.query.model_dump_json(exclude_defaults=True, indent=2))
+            for a in part.assumptions:
+                print(f"assumption: {a}")
             print(part.sql)
 
 
@@ -41,7 +44,8 @@ def main() -> None:
     if not data_dir.exists():
         raise SystemExit(f"{data_dir} not found: run scripts/generate_synthetic_data.py first")
     assistant = Assistant.from_files(sorted(data_dir.iterdir()), ROOT / "semantic_layers" / "diabetes.yaml",
-                                     chat_model("semantic_query"), chat_model("answer"))
+                                     chat_model("semantic_query"), chat_model("answer"),
+                                     fallback_model=chat_model("sql_fallback"))
 
     if args.question:
         show(assistant.ask(args.question), args.show_sql)

@@ -30,6 +30,8 @@ src/pharmasql/            the application
   llm/semantic_query.py   question -> Plan: Haiku interprets, code compiles and routes (semantic / decompose /
                           clarify / refuse / unsupported), one retry on compiler errors
   llm/answer.py           result table -> plain-English answer (numbers pre-formatted, assumptions stated)
+  llm/fallback.py         SQL fallback: Sonnet writes SQL for questions outside the layer (schema + definitions + values)
+  guardrails.py           hardens DuckDB: no file / network / ATTACH / COPY access, locked against SQL
   assistant.py            LangGraph pipeline: plan -> run -> answer, or a fixed reply for non-answer routes
   semantic/issues.py      typed compiler problems (no_join_path, unknown_value) the router decides from
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
@@ -40,7 +42,7 @@ src/pharmasql/            the application
   config.py               config/models.yaml job -> LangChain chat model
 scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py
-  run_eval.py             python scripts/run_eval.py --system baseline|semantic|gold [--model JOB|ID] [--only S01,H05]
+  run_eval.py             python scripts/run_eval.py --system baseline|semantic|full|gold [--model JOB|ID] [--only S01,H05]
   ask.py                  python scripts/ask.py "question" [--show-sql]   (or no question: interactive)
   synthdata/              market simulator + one exporter per dataset style
 config/models.yaml        which Claude model does which job

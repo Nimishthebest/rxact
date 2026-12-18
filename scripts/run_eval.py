@@ -4,6 +4,7 @@
     python scripts/run_eval.py --system baseline --model answer    # a job name or a model id
     python scripts/run_eval.py --system baseline --only S01,S02,H05
     python scripts/run_eval.py --system semantic                   # LLM -> SemanticQuery -> compiler
+    python scripts/run_eval.py --system full                       # router + SQL fallback (Sonnet)
     python scripts/run_eval.py --system gold                       # sanity check: gold vs itself = 1.0, no LLM
 
 Then `mlflow ui` and open the "pharma-semantic-sql" experiment to compare runs.
@@ -52,7 +53,31 @@ def build_system(name: str, model_job: str, con, items):
             return SystemOutput(sql=plan.parts[0].sql if plan.route == "semantic" else None, route=plan.route)
         return system, model_name(model_job)
 
-    raise SystemExit(f"unknown system '{name}' (choose: baseline, semantic, gold)")
+    if name == "full":
+        # the router + the SQL fallback (Sonnet) for "unsupported" / "failed" routes
+        from pharmasql.config import chat_model, model_name
+        from pharmasql.evals import SystemOutput
+        from pharmasql.llm import SemanticQueryGenerator, describe_data_range
+        from pharmasql.llm.fallback import FallbackSQLWriter
+        from pharmasql.semantic import build_value_index, load_layer
+
+        layer = load_layer(ROOT / "semantic_layers" / "diabetes.yaml")
+        data_range = describe_data_range(con, layer)
+        query_model, fallback_model = chat_model(model_job), chat_model("sql_fallback")
+        _check_model(query_model, model_name(model_job))
+        _check_model(fallback_model, model_name("sql_fallback"))
+        planner = SemanticQueryGenerator(layer, build_value_index(con, layer), query_model, data_range)
+        fallback = FallbackSQLWriter(con, layer, fallback_model, data_range)
+
+        def system(question: str) -> SystemOutput:
+            plan = planner.plan(question)
+            if plan.route in ("unsupported", "failed"):
+                res = fallback.answer(question)
+                return SystemOutput(sql=res.sql if res.status == "answered" else None, route="fallback")
+            return SystemOutput(sql=plan.parts[0].sql if plan.route == "semantic" else None, route=plan.route)
+        return system, f"{model_name(model_job)}+{model_name('sql_fallback')}"
+
+    raise SystemExit(f"unknown system '{name}' (choose: baseline, semantic, full, gold)")
 
 
 def _check_model(model, name: str) -> None:
@@ -97,8 +122,12 @@ def main() -> None:
         sys.exit(f"{data_dir} not found: run scripts/generate_synthetic_data.py first")
     con = connect()
     load_files(sorted(data_dir.iterdir()), con)
+    from pharmasql.guardrails import harden_connection
 
-    default_job = {"baseline": "sql_fallback", "semantic": "semantic_query"}.get(args.system, "none")
+    harden_connection(con)  # every system's SQL (baseline and fallback are LLM-written) runs locked down
+
+    default_job = {"baseline": "sql_fallback", "semantic": "semantic_query",
+                   "full": "semantic_query"}.get(args.system, "none")
     system, model = build_system(args.system, args.model or default_job, con, items)
 
     if args.no_mlflow:

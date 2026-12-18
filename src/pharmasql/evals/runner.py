@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from .compare import Comparison, evaluate_sql
 
 ROUTE_TO_PATH = {"semantic": "semantic", "decompose": "decompose", "clarify": "clarify",
-                 "refuse": "refuse", "unsupported": "fallback", "failed": "failed"}
+                 "refuse": "refuse", "unsupported": "fallback", "fallback": "fallback", "failed": "failed"}
 
 
 class SystemOutput(BaseModel):

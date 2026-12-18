@@ -19,19 +19,21 @@ RANGE = "rx_weekly 2024-07-05 to 2026-06-26 (weekly)"
 
 
 class Scripted:
-    """Stand-in chat model: plays back answers, records what it was sent."""
+    """Stand-in chat model: plays back answers, records what it was sent. Dict answers are parsed
+    into whichever schema the caller asked for (Interpretation for the planner, FallbackSQL...)."""
 
     def __init__(self, answers):
-        self.answers, self.calls = list(answers), []
+        self.answers, self.calls, self.schema = list(answers), [], Interpretation
 
     def with_structured_output(self, schema, method, include_raw):
+        self.schema = schema
         return self
 
     def invoke(self, messages):
         self.calls.append(messages)
         answer = self.answers.pop(0)
-        if isinstance(answer, dict):  # an Interpretation for the planner
-            return {"raw": AIMessage(content=str(answer)), "parsed": Interpretation.model_validate(answer),
+        if isinstance(answer, dict):
+            return {"raw": AIMessage(content=str(answer)), "parsed": self.schema.model_validate(answer),
                     "parsing_error": None}
         return AIMessage(content=answer)
 
@@ -155,6 +157,53 @@ def test_non_answer_routes_never_call_the_answer_model(assistant_with, plan, rou
     ans = a.ask("q")
     assert ans.route == route and ans.status == route and phrase in ans.text
     assert ans.parts == [] and a.answer_model.calls == []
+
+
+UNSUPPORTED = {"cannot_express": True, "category": "unsupported", "reason": "formulary"}
+
+
+@pytest.fixture
+def assistant_with_fallback(diabetes, layer):
+    con, _ = diabetes
+
+    def make(plans, fallback_answers, texts=()):
+        return Assistant(con, layer, Scripted(plans), Scripted(list(texts)), fallback_model=Scripted(fallback_answers))
+    return make
+
+
+def test_unsupported_goes_to_the_fallback_and_says_so(assistant_with_fallback):
+    sql = {"sql": "SELECT COUNT(DISTINCT plan_id) AS plans FROM formulary_status", "assumptions": ["all time"]}
+    a = assistant_with_fallback([UNSUPPORTED], [sql], ["Nine plans."])
+    ans = a.ask("How many plans have a formulary?")
+    assert (ans.route, ans.status) == ("fallback", "answered")
+    assert ans.text.startswith("Nine plans.") and "SQL written by the model" in ans.text
+    part = ans.parts[0]
+    assert part.source == "fallback" and part.query is None and part.assumptions == ["all time"]
+    prompt = a.answer_model.calls[0][1].content
+    assert "Assumption: all time" in prompt and "outside the standard metrics" in prompt
+
+
+def test_failed_plan_also_goes_to_the_fallback(assistant_with_fallback):
+    bad = one({"metrics": ["trx"], "filters": [{"dimension": "product_name", "value": "Glucavx"}]})
+    sql = {"sql": "SELECT SUM(trx) AS trx FROM rx_weekly"}
+    ans = assistant_with_fallback([bad, bad], [sql], ["Total."]).ask("q")
+    assert ans.route == "fallback" and ans.status == "answered"
+
+
+@pytest.mark.parametrize("fallback_answers, status, phrase", [
+    ([{"cannot_answer": True, "reason": "no price data"}], "refuse", "no price data"),
+    ([{"sql": "SELECT * FROM nope"}, {"sql": "SELECT * FROM nope"}], "failed", "could not write a working query"),
+])
+def test_fallback_that_does_not_answer(assistant_with_fallback, fallback_answers, status, phrase):
+    a = assistant_with_fallback([UNSUPPORTED], fallback_answers)
+    ans = a.ask("q")
+    assert ans.route == "fallback" and ans.status == status and phrase in ans.text
+    assert a.answer_model.calls == []
+
+
+def test_assistant_hardens_its_connection(assistant_with):
+    from pharmasql.guardrails import is_hardened
+    assert is_hardened(assistant_with([]).con)
 
 
 def test_failed_route(assistant_with):

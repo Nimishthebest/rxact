@@ -15,7 +15,7 @@ Rules that keep the answer honest:
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -36,6 +36,9 @@ Rules
 - Start with the direct answer in one sentence. Then add at most 3 short supporting points.
 - State the assumptions from the interpretation that the user did not say themselves: the period
   used (especially "all data" when no period was given), and "all products" when no product was named.
+  If the interpretation lists "Assumption:" lines, state the ones that matter for the answer.
+- A value between 0 and 1 in a column named like share, rate, mix or pct may be written as a
+  percentage (0.202 -> 20.2%).
 - Data coverage: mention it only when whole months of the requested period have no data (for
   example a "2026" question when data ends in June). Weekly data whose last week ends a few days
   before a month or quarter end covers that period fully; do not mention those days.
@@ -93,16 +96,19 @@ def format_value(value, percent: bool = False) -> str:
         v = float(value)
         if percent:
             return f"{v * 100:.1f}%"
-        return f"{int(v):,}" if v.is_integer() else f"{v:,.1f}"
+        if v.is_integer():
+            return f"{int(v):,}"
+        return f"{v:.3f}" if abs(v) < 1 else f"{v:,.1f}"  # keep precision on small ratios (0.202)
     return str(value)
 
 
-def format_table(result: QueryResult, query: SemanticQuery, layer: SemanticLayer,
+def format_table(result: QueryResult, query: SemanticQuery | None, layer: SemanticLayer,
                  max_rows: int = MAX_ROWS_IN_PROMPT) -> str:
-    percent = _percent_columns(query, layer)
+    """query is None for fallback results: no metric labels or formats to apply."""
+    percent = _percent_columns(query, layer) if query else set()
     header = []
     for c in result.columns:
-        if c in query.metrics and layer.metric(c).label:
+        if query and c in query.metrics and layer.metric(c).label:
             header.append(f"{c} ({layer.metric(c).label})")
         else:
             header.append(c)
@@ -121,17 +127,30 @@ class Section:
     trend is built from weekly data, so the model can flag uneven periods without guessing."""
 
     question: str
-    query: SemanticQuery
+    query: SemanticQuery | None          # None: the SQL fallback answered (no SemanticQuery)
     result: QueryResult
     period_weeks: dict[str, int] | None = None
+    assumptions: list[str] = field(default_factory=list)   # fallback: choices the SQL writer made
+
+
+FALLBACK_NOTE = ("Note: this question is outside the standard metrics, so the numbers come from SQL written "
+                 "by the model rather than from the governed definitions. Check the assumptions above.")
 
 
 def empty_answer(description: str) -> str:
     return "No data matched this question.\n" + description
 
 
+def _interpretation(s: Section, layer: SemanticLayer, data_range: str) -> str:
+    if s.query is not None:
+        return describe_query(s.query, layer, data_range)
+    lines = ["Answered with SQL written by the model (outside the standard metrics)."]
+    lines += [f"Assumption: {a}" for a in s.assumptions]
+    return "\n".join(lines)
+
+
 def _section_text(s: Section, layer: SemanticLayer, data_range: str) -> str:
-    text = f"Interpretation:\n{describe_query(s.query, layer, data_range)}\n\n"
+    text = f"Interpretation:\n{_interpretation(s, layer, data_range)}\n\n"
     if not s.result.rows:
         return text + "Result: no data matched."
     text += f"Result table ({len(s.result.rows)} rows):\n{format_table(s.result, s.query, layer)}"
@@ -141,9 +160,11 @@ def _section_text(s: Section, layer: SemanticLayer, data_range: str) -> str:
 
 
 def write_answer(question: str, sections: list[Section], layer: SemanticLayer, data_range: str, model) -> str:
-    """One section = a normal question. Several = a decomposed question: one combined answer."""
+    """One section = a normal question. Several = a decomposed question: one combined answer.
+    If any section came from the SQL fallback, a fixed note says so (added by code, not the model)."""
+    note = f"\n\n{FALLBACK_NOTE}" if any(s.query is None for s in sections) else ""
     if all(not s.result.rows for s in sections):
-        return empty_answer("\n".join(describe_query(s.query, layer, data_range) for s in sections))
+        return empty_answer("\n".join(_interpretation(s, layer, data_range) for s in sections)) + note
     if len(sections) == 1:
         body = _section_text(sections[0], layer, data_range)
     else:
@@ -153,4 +174,4 @@ def write_answer(question: str, sections: list[Section], layer: SemanticLayer, d
                     for k, s in enumerate(sections, 1)))
     prompt = f"Question: {question}\n\nData coverage: {data_range}\n\n{body}"
     reply = model.invoke([SystemMessage(SYSTEM), HumanMessage(prompt)])
-    return reply.text.strip()
+    return reply.text.strip() + note
