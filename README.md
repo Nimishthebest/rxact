@@ -14,6 +14,7 @@ python scripts/generate_synthetic_data.py              # writes data/sample/{dia
 pytest -q
 python scripts/run_eval.py --system baseline           # score the naive baseline; needs ANTHROPIC_API_KEY in .env
 python scripts/run_eval.py --system semantic           # score the governed path (LLM -> SemanticQuery -> compiler)
+python scripts/ask.py --show-sql "What was Glucavex market share by region in Q2 2026?"
 mlflow ui                                              # compare runs in the "pharma-semantic-sql" experiment
 ```
 
@@ -27,6 +28,8 @@ src/pharmasql/            the application
   semantic/query.py       SemanticQuery: what the LLM produces for each question
   semantic/values.py      value index from the data: real values, "did you mean", spelling variants
   llm/semantic_query.py   question -> SemanticQuery (Haiku, cached prompt, one retry on compiler errors)
+  llm/answer.py           result table -> plain-English answer (numbers pre-formatted, assumptions stated)
+  assistant.py            question -> answer, end to end (governed path)
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
   compiler/windows.py     time windows: fixed dates, last N, YTD/QTD/MTD, previous period / last year
   baseline/naive.py       schema + question -> LLM -> SQL (no semantic layer); the bar to beat
@@ -35,7 +38,8 @@ src/pharmasql/            the application
   config.py               config/models.yaml job -> LangChain chat model
 scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py
-  run_eval.py             python scripts/run_eval.py --system baseline|gold [--model JOB|ID] [--only S01,H05]
+  run_eval.py             python scripts/run_eval.py --system baseline|semantic|gold [--model JOB|ID] [--only S01,H05]
+  ask.py                  python scripts/ask.py "question" [--show-sql]   (or no question: interactive)
   synthdata/              market simulator + one exporter per dataset style
 config/models.yaml        which Claude model does which job
 evals/golden/             golden question sets (question, expected path, gold SQL, key facts)
