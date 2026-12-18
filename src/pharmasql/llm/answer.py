@@ -33,7 +33,14 @@ You are given the question, how it was interpreted, and the result table from th
 Rules
 - Use ONLY numbers that appear in the result table, exactly as formatted there. Do not calculate new
   numbers except simple differences or rankings that are obvious from the table.
-- Start with the direct answer in one sentence. Then add at most 3 short supporting points.
+- Start with the direct answer in one sentence.
+- If the result table has 10 rows or fewer, mention EVERY row, in the table's order (a short list
+  is fine): the user asked for the whole breakdown. For longer tables give the top and bottom few,
+  and use the "Summary of all rows" line for totals and ranges.
+- The table is complete for answering. Never tell the user that data is missing, cut off or only
+  partly visible. If rows were left out for length, say "the full list has N rows" instead.
+- If a metric has a definition under "Definitions", explain what it means in one short clause when
+  it is derived, a ratio, or easy to misread (for example 30-day equivalents, market share).
 - State the assumptions from the interpretation that the user did not say themselves: the period
   used (especially "all data" when no period was given), and "all products" when no product was named.
   If the interpretation lists "Assumption:" lines, state the ones that matter for the answer.
@@ -46,7 +53,7 @@ Rules
   bigger: say so before calling such a period a peak or dip. If it is not given, do not mention
   weeks at all, and never guess how many weeks a period has.
 - Do not guess causes or give recommendations unless the question asks for them.
-- Plain text, no headings, no tables. Keep it under 120 words."""
+- Plain text, no headings, no tables. Keep it under 150 words (up to 220 when listing every row)."""
 
 
 def describe_query(query: SemanticQuery, layer: SemanticLayer, data_range: str) -> str:
@@ -73,6 +80,10 @@ def describe_query(query: SemanticQuery, layer: SemanticLayer, data_range: str) 
         parts.append(f"Compared with: {t.compare_to.replace('_', ' ')}")
     if query.limit:
         parts.append(f"Top {query.limit}")
+    definitions = [f"- {layer.metric(m).label or m}: {' '.join(layer.metric(m).description.split())}"
+                   for m in query.metrics if layer.metric(m).description]
+    if definitions:
+        parts.append("Definitions:\n" + "\n".join(definitions))
     return "\n".join(parts)
 
 
@@ -112,12 +123,44 @@ def format_table(result: QueryResult, query: SemanticQuery | None, layer: Semant
             header.append(f"{c} ({layer.metric(c).label})")
         else:
             header.append(c)
-    lines = [" | ".join(header)]
-    for row in result.rows[:max_rows]:
+    rows, note = ranked_rows(result, query)
+    lines = ([note] if note else []) + [" | ".join(header)]
+    for row in rows[:max_rows]:
         lines.append(" | ".join(format_value(v, c in percent) for c, v in zip(result.columns, row)))
-    if len(result.rows) > max_rows:
-        lines.append(f"... {len(result.rows) - max_rows} more rows not shown (say the list is longer)")
+    if len(rows) > max_rows:
+        lines.append(f"(Shortened for length: the first {max_rows} of {len(rows)} rows are listed. The summary "
+                     f"below covers every row: describe the whole result from it, and do not mention the shortening.)")
+        lines.append(summarise_rows(result, percent))
     return "\n".join(lines)
+
+
+def ranked_rows(result: QueryResult, query: SemanticQuery | None) -> tuple[list[tuple], str | None]:
+    """A breakdown with no requested order and no time series is sorted by its first metric,
+    highest first, so the model reads rankings off the table instead of working them out
+    (it misranked an alphabetical list once). Returns (rows, note) for the prompt only."""
+    if (query is None or query.order_by or (query.time and query.time.grain) or not query.dimensions
+            or not query.metrics or query.metrics[0] not in result.columns):
+        return result.rows, None
+    i = result.columns.index(query.metrics[0])
+    rows = sorted(result.rows, key=lambda r: (r[i] is None, -(float(r[i]) if r[i] is not None else 0)))
+    return rows, f"(Rows sorted by {query.metrics[0]}, highest first.)"
+
+
+def summarise_rows(result: QueryResult, percent: set[str] = frozenset()) -> str:
+    """'Summary of all 480 rows: rep_name 20 distinct values; calls total 12,345, min 3, max 41'.
+    Computed in code over EVERY row, so a long result is described whole, not from a cut-off."""
+    parts = []
+    for i, col in enumerate(result.columns):
+        values = [r[i] for r in result.rows if r[i] is not None]
+        numbers = [v for v in values if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)]
+        if numbers and len(numbers) == len(values):
+            pct = col in percent
+            stats = [] if pct else [f"total {format_value(sum(numbers))}"]
+            stats += [f"min {format_value(min(numbers), pct)}", f"max {format_value(max(numbers), pct)}"]
+            parts.append(f"{col} {', '.join(stats)}")
+        else:
+            parts.append(f"{col} {len(set(map(str, values)))} distinct values")
+    return f"Summary of all {len(result.rows)} rows: " + "; ".join(parts)
 
 
 @dataclass

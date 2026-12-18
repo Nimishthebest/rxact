@@ -69,10 +69,43 @@ def test_table_formats_percent_metrics_and_change(layer):
     assert "20.0% | 18.0% | 2.0% | 11.1%" in table
 
 
-def test_long_tables_are_cut_with_a_note(layer):
+def test_long_tables_come_with_a_summary_of_every_row(layer):
     query = sq(metrics=["trx"], dimensions=["hcp_id"])
     result = QueryResult(columns=["hcp_id", "trx"], rows=[(f"H{i}", i) for i in range(60)])
-    assert "10 more rows not shown" in format_table(result, query, layer, max_rows=50)
+    table = format_table(result, query, layer, max_rows=50)
+    assert "H59 | 59" in table and "H10 | 10" in table and "H9 | 9" not in table  # ranked, top 50 listed
+    assert "the first 50 of 60 rows are listed" in table and "do not mention the shortening" in table
+    assert "Summary of all 60 rows: hcp_id 60 distinct values; trx total 1,770, min 0, max 59" in table
+
+
+def test_unordered_breakdowns_are_ranked_for_the_model(layer):
+    """S15: rows came back alphabetically and the model called the wrong region 'fewest'."""
+    query = sq(metrics=["calls"], dimensions=["region"])
+    rows = [("Midwest", 736), ("Northeast", 630), ("South Central", 667), ("Southeast", 777), ("West", 792)]
+    table = format_table(QueryResult(columns=["region", "calls"], rows=rows), query, layer)
+    lines = table.splitlines()
+    assert lines[0] == "(Rows sorted by calls, highest first.)"
+    assert [ln.split(" | ")[0] for ln in lines[2:]] == ["West", "Southeast", "Midwest", "South Central", "Northeast"]
+
+
+def test_requested_order_and_time_series_are_kept(layer):
+    rows = [("A", 1), ("B", 3)]
+    ordered = sq(metrics=["trx"], dimensions=["region"], order_by=[{"field": "trx", "direction": "asc"}])
+    assert "A | 1\nB | 3" in format_table(QueryResult(columns=["region", "trx"], rows=rows), ordered, layer)
+    series = sq(metrics=["trx"], dimensions=["region"], time={"grain": "month"})
+    assert "sorted" not in format_table(QueryResult(columns=["region", "trx"], rows=rows), series, layer)
+
+
+def test_summary_gives_no_total_for_percent_columns(layer):
+    query = sq(metrics=["market_share"], dimensions=["region"])
+    result = QueryResult(columns=["region", "market_share"], rows=[("A", 0.1), ("B", 0.3)] * 30)
+    assert "market_share min 10.0%, max 30.0%" in format_table(result, query, layer, max_rows=5)
+
+
+def test_interpretation_includes_metric_definitions(layer):
+    text = describe_query(sq(metrics=["trx_30d_eq", "trx"]), layer, RANGE)
+    assert "Definitions:" in text and "a 90-day fill counts as 3" in text
+    assert "- TRx: Total prescriptions (new + refills)." in text
 
 
 def test_interpretation_states_all_data_when_no_period(layer):
