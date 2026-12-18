@@ -53,12 +53,30 @@ class Dimension(BaseModel):
     description: str = ""
     synonyms: list[str] = Field(default_factory=list)
     sample_values: list[str | int | float | bool] = Field(default_factory=list)
+    value_aliases: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description="Approved spellings that mean the same thing in the DATA: canonical -> raw variants, "
+                    "e.g. {Glucavex: [GLUCAVEX, 'Glucavex ', Glucavx]}. The data is never changed; "
+                    "the compiler maps variants to the canonical value when filtering and grouping.")
 
     @model_validator(mode="after")
     def _column_or_expr(self) -> Dimension:
         if bool(self.column) == bool(self.expr):
             raise ValueError(f"dimension '{self.name}': set exactly one of column / expr")
+        seen: dict[str, str] = {}
+        for canonical, variants in self.value_aliases.items():
+            for v in variants:
+                if v in self.value_aliases:
+                    raise ValueError(f"dimension '{self.name}': '{v}' is both a canonical value and a variant")
+                if v in seen:
+                    raise ValueError(f"dimension '{self.name}': variant '{v}' listed under both "
+                                     f"'{seen[v]}' and '{canonical}'")
+                seen[v] = canonical
         return self
+
+    def alias_map(self) -> dict[str, str]:
+        """raw variant -> canonical value."""
+        return {v: canonical for canonical, variants in self.value_aliases.items() for v in variants}
 
 
 class Measure(BaseModel):

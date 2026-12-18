@@ -86,8 +86,11 @@ class SemanticQuery(BaseModel):
                 cols += [f"{m}_previous", f"{m}_change", f"{m}_change_pct"]
         return cols
 
-    def validate_against(self, layer: SemanticLayer) -> list[str]:
-        """Return human-readable errors. Fed back to the LLM on retry, so be specific."""
+    def validate_against(self, layer: SemanticLayer, check_values: bool = True) -> list[str]:
+        """Return human-readable errors. Fed back to the LLM on retry, so be specific.
+
+        check_values=False skips the check of filter values against the YAML's sample_values;
+        used when a ValueIndex (built from the real data) checks them instead."""
         if self.cannot_express:
             return []
         errors: list[str] = []
@@ -106,8 +109,8 @@ class SemanticQuery(BaseModel):
                 continue
             dim = layer.dimension(f.dimension)
             values = f.value if isinstance(f.value, list) else [f.value]
-            if dim.type == "categorical" and dim.sample_values and f.op in ("=", "!=", "in", "not in"):
-                known = {str(v).lower() for v in dim.sample_values}
+            if check_values and dim.type == "categorical" and dim.sample_values and f.op in ("=", "!=", "in", "not in"):
+                known = {str(v).lower() for v in [*dim.sample_values, *dim.value_aliases, *dim.alias_map()]}
                 bad = [v for v in values if str(v).lower() not in known]
                 if bad and len(dim.sample_values) < 50:  # only enforce on closed, low-card sets
                     errors.append(f"value(s) {bad} not found for '{f.dimension}'. "

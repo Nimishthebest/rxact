@@ -24,6 +24,7 @@ src/pharmasql/            the application
   ingest/profiler.py      describes tables: column roles, fact vs dimension, join candidates
   semantic/models.py      SemanticLayer: tables, joins, dimensions, measures, metrics
   semantic/query.py       SemanticQuery: what the LLM produces for each question
+  semantic/values.py      value index from the data: real values, "did you mean", spelling variants
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
   compiler/windows.py     time windows: fixed dates, last N, YTD/QTD/MTD, previous period / last year
   baseline/naive.py       schema + question -> LLM -> SQL (no semantic layer); the bar to beat

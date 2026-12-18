@@ -35,6 +35,7 @@ from sqlglot import exp
 
 from pharmasql.semantic.models import Dimension, Filter, Measure, Metric, SemanticLayer
 from pharmasql.semantic.query import SemanticQuery
+from pharmasql.semantic.values import ValueIndex, resolve_query_values
 
 from .windows import Window, WindowError, resolve_windows
 
@@ -48,8 +49,14 @@ class CompileError(ValueError):
         super().__init__("cannot compile query:\n  - " + "\n  - ".join(errors))
 
 
-def compile_query(query: SemanticQuery, layer: SemanticLayer, pretty: bool = True) -> str:
-    return _Compiler(query, layer).compile(pretty)
+def compile_query(query: SemanticQuery, layer: SemanticLayer, pretty: bool = True,
+                  values: ValueIndex | None = None) -> str:
+    """values: the dataset's ValueIndex. When given, filter values are checked against (and
+    respelled to match) the real data instead of the YAML's sample_values."""
+    value_errors: list[str] = []
+    if values is not None and not query.cannot_express:
+        query, value_errors = resolve_query_values(query, values)
+    return _Compiler(query, layer, check_values=values is None, value_errors=value_errors).compile(pretty)
 
 
 # ---- SQL text helpers -------------------------------------------------------------------------
@@ -91,9 +98,12 @@ def _between(col: str, window: Window) -> str:
 # ---- the compiler -----------------------------------------------------------------------------
 
 class _Compiler:
-    def __init__(self, query: SemanticQuery, layer: SemanticLayer):
+    def __init__(self, query: SemanticQuery, layer: SemanticLayer, check_values: bool = True,
+                 value_errors: list[str] | None = None):
         self.query = query
         self.layer = layer
+        self.check_values = check_values
+        self.value_errors = value_errors or []
         self.time = query.time
         self.compare = bool(self.time and self.time.compare_to)
         self.grain = self.time.grain if self.time else None
@@ -125,7 +135,7 @@ class _Compiler:
         q_ = self.query
         if q_.cannot_express:
             raise CompileError([f"query marked cannot_express: {q_.reason}"])
-        errors = q_.validate_against(self.layer)
+        errors = q_.validate_against(self.layer, check_values=self.check_values) + self.value_errors
         if self.compare and self.grain:
             errors.append("compare_to cannot be combined with a time grain; "
                           "ask for the trend (grain) or the comparison (compare_to), not both")
@@ -168,7 +178,7 @@ class _Compiler:
 
         select, group = [], []
         for d in self.query.dimensions:
-            select.append(f"{self.dim_sql(self.layer.dimension(d))} AS {q(d)}")
+            select.append(f"{self.dim_label_sql(self.layer.dimension(d))} AS {q(d)}")
         time_col = f"{q(fact)}.{q(table.time_column)}" if table.time_column else None
         if (current or self.grain) and not time_col:
             errors.append(f"table '{fact}' has no time column, so its metrics cannot be filtered or grouped by time")
@@ -235,6 +245,14 @@ class _Compiler:
     def dim_sql(self, dim: Dimension) -> str:
         return qualify(dim.column or dim.expr, dim.table)
 
+    def dim_label_sql(self, dim: Dimension) -> str:
+        """The dimension as shown in results: approved spelling variants grouped under one label."""
+        col = self.dim_sql(dim)
+        if not dim.value_aliases:
+            return col
+        whens = " ".join(f"WHEN {literal(v)} THEN {literal(c)}" for v, c in dim.alias_map().items())
+        return f"CASE {col} {whens} ELSE {col} END"
+
     def filter_sql(self, f: Filter) -> str:
         dim = self.layer.dimension(f.dimension)
         col = self.dim_sql(dim)
@@ -245,6 +263,13 @@ class _Compiler:
         values = [self._canonical(dim, v) for v in (f.value if isinstance(f.value, list) else [f.value])]
         if f.value is None:
             return f"{col} IS {'NOT ' if f.op == '!=' else ''}NULL"
+        if dim.value_aliases and f.op in ("=", "!=", "in", "not in"):
+            # 'Glucavex' also matches its approved variants: IN ('Glucavex', 'GLUCAVEX', 'Glucavx')
+            spellings = [s for v in values for s in [v, *dim.value_aliases.get(v, [])]]
+            op = "IN" if f.op in ("=", "in") else "NOT IN"
+            return f"{col} {op} ({', '.join(literal(s) for s in spellings)})"
+        if dim.value_aliases:
+            col = self.dim_label_sql(dim)  # other operators compare against the canonical label
         if f.op in ("in", "not in"):
             return f"{col} {f.op.upper()} ({', '.join(literal(v) for v in values)})"
         if f.op == "between":
@@ -257,9 +282,12 @@ class _Compiler:
 
     @staticmethod
     def _canonical(dim: Dimension, value):
-        """'glucavex' -> 'Glucavex' when the layer knows the value (the validator is case-insensitive)."""
+        """'glucavex' -> 'Glucavex' when the layer knows the value (the validator is case-insensitive);
+        an approved variant ('Glucavx') -> its canonical value."""
         if isinstance(value, str):
-            for known in dim.sample_values:
+            if value in dim.alias_map():
+                return dim.alias_map()[value]
+            for known in [*dim.value_aliases, *dim.sample_values]:
                 if isinstance(known, str) and known.lower() == value.lower():
                     return known
         return value

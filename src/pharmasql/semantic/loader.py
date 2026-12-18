@@ -111,12 +111,15 @@ def validate_layer_against_db(layer: SemanticLayer, con: duckdb.DuckDBPyConnecti
         if (err := _runs(con, f"SELECT {expr} FROM {_q(d.table)} LIMIT 1")):
             errors.append(f"dimension '{d.name}': expression does not run: {err}")
             continue
-        if d.sample_values and d.column:
+        if (d.sample_values or d.value_aliases) and d.column:
             actual = {str(r[0]) for r in con.execute(
                 f"SELECT DISTINCT {expr}::VARCHAR FROM {_q(d.table)} WHERE {expr} IS NOT NULL").fetchall()}
             missing = [v for v in d.sample_values if str(v) not in actual]
             if missing:
                 errors.append(f"dimension '{d.name}': sample_values not found in data: {missing}")
+            stale = [v for v in d.alias_map() if v not in actual]
+            if stale:
+                errors.append(f"dimension '{d.name}': value_aliases variants not found in data: {stale}")
 
     # Measures: the aggregation actually runs on its table
     agg_sql = {"sum": "SUM({})", "count": "COUNT({})", "count_distinct": "COUNT(DISTINCT {})",
