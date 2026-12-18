@@ -146,3 +146,44 @@ def test_prompt_has_catalogue_values_and_dates(setup):
 def test_system_prompt_is_marked_for_caching(setup):
     p, _ = planner(setup, [])
     assert p.system.content[0]["cache_control"] == {"type": "ephemeral"}
+
+
+# ---- majority vote ----------------------------------------------------------------------------
+
+from pharmasql.llm import Plan, VotingPlanner, choose_by_vote  # noqa: E402
+
+REFUSE = {"cannot_express": True, "category": "not_in_data", "reason": "odd reading"}
+UNSUPPORTED = {"cannot_express": True, "category": "unsupported", "reason": "formulary"}
+
+
+@pytest.mark.parametrize("routes, winner", [
+    (["semantic", "refuse", "semantic"], "semantic"),          # one odd reading is outvoted
+    (["refuse", "refuse", "semantic"], "refuse"),              # a real majority still wins
+    (["unsupported", "refuse", "clarify"], "unsupported"),     # no majority: the most helpful route
+    (["decompose", "semantic"], "semantic"),
+])
+def test_choose_by_vote(routes, winner):
+    plans = [Plan(question="q", route=r, message=f"plan {k}") for k, r in enumerate(routes)]
+    chosen = choose_by_vote(plans)
+    assert chosen.route == winner and sum(chosen.votes.values()) == len(routes)
+    assert chosen.message == f"plan {routes.index(winner)}"  # the first plan with the winning route
+
+
+def test_voting_planner_outvotes_an_odd_refusal(setup):
+    p, model = planner(setup, [GOOD, REFUSE, GOOD])
+    plan = VotingPlanner(p, votes=3).plan("Glucavex TRx?")
+    assert plan.route == "semantic" and plan.votes == {"semantic": 2, "refuse": 1}
+    assert len(model.calls) == 3 and plan.parts and setup[0].execute(plan.parts[0].sql).fetchone()[0] > 0
+
+
+def test_voting_planner_keeps_a_real_majority(setup):
+    p, _ = planner(setup, [UNSUPPORTED, UNSUPPORTED, REFUSE])
+    plan = VotingPlanner(p, votes=3).plan("Which drugs are preferred?")
+    assert plan.route == "unsupported" and plan.votes == {"unsupported": 2, "refuse": 1}
+
+
+def test_one_vote_is_the_plain_planner(setup):
+    p, model = planner(setup, [GOOD])
+    assert VotingPlanner(p, votes=1).plan("q").route == "semantic" and len(model.calls) == 1
+    with pytest.raises(ValueError):
+        VotingPlanner(p, votes=0)

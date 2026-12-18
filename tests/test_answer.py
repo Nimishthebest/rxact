@@ -157,7 +157,7 @@ def assistant_with(diabetes, layer):
     con, _ = diabetes
 
     def make(plans, texts=()):
-        return Assistant(con, layer, Scripted(plans), Scripted(list(texts)))
+        return Assistant(con, layer, Scripted(plans), Scripted(list(texts)), votes=1)
     return make
 
 
@@ -200,7 +200,8 @@ def assistant_with_fallback(diabetes, layer):
     con, _ = diabetes
 
     def make(plans, fallback_answers, texts=()):
-        return Assistant(con, layer, Scripted(plans), Scripted(list(texts)), fallback_model=Scripted(fallback_answers))
+        return Assistant(con, layer, Scripted(plans), Scripted(list(texts)), fallback_model=Scripted(fallback_answers),
+                         votes=1)
     return make
 
 

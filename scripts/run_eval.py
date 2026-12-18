@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build_system(name: str, model_job: str, con, items):
+def build_system(name: str, model_job: str, con, items, votes: int = 3):
     if name == "gold":
         by_question = {i.question: i.gold_sql for i in items}
         return by_question.get, "none"
@@ -37,7 +37,7 @@ def build_system(name: str, model_job: str, con, items):
 
     if name == "semantic":
         from pharmasql.config import chat_model, model_name
-        from pharmasql.llm import SemanticQueryGenerator, describe_data_range
+        from pharmasql.llm import SemanticQueryGenerator, VotingPlanner, describe_data_range
         from pharmasql.semantic import build_value_index, load_layer
 
         layer = load_layer(ROOT / "semantic_layers" / "diabetes.yaml")
@@ -46,7 +46,7 @@ def build_system(name: str, model_job: str, con, items):
         _check_model(model, model_name(model_job))
         from pharmasql.evals import SystemOutput
 
-        planner = SemanticQueryGenerator(layer, index, model, describe_data_range(con, layer))
+        planner = VotingPlanner(SemanticQueryGenerator(layer, index, model, describe_data_range(con, layer)), votes)
 
         def system(question: str) -> SystemOutput:
             # SQL is scored only for single-part answers; every route is scored for routing accuracy
@@ -58,7 +58,7 @@ def build_system(name: str, model_job: str, con, items):
         # the router + the SQL fallback (Sonnet) for "unsupported" / "failed" routes
         from pharmasql.config import chat_model, model_name
         from pharmasql.evals import SystemOutput
-        from pharmasql.llm import SemanticQueryGenerator, describe_data_range
+        from pharmasql.llm import SemanticQueryGenerator, VotingPlanner, describe_data_range
         from pharmasql.llm.fallback import FallbackSQLWriter
         from pharmasql.semantic import build_value_index, load_layer
 
@@ -67,7 +67,8 @@ def build_system(name: str, model_job: str, con, items):
         query_model, fallback_model = chat_model(model_job), chat_model("sql_fallback")
         _check_model(query_model, model_name(model_job))
         _check_model(fallback_model, model_name("sql_fallback"))
-        planner = SemanticQueryGenerator(layer, build_value_index(con, layer), query_model, data_range)
+        planner = VotingPlanner(SemanticQueryGenerator(layer, build_value_index(con, layer), query_model, data_range),
+                                votes)
         fallback = FallbackSQLWriter(con, layer, fallback_model, data_range)
 
         def system(question: str) -> SystemOutput:
@@ -90,7 +91,7 @@ def build_system(name: str, model_job: str, con, items):
         for job, m in models.items():
             _check_model(m, model_name(model_job if job == "query" else job))
         assistant = Assistant(con, load_layer(ROOT / "semantic_layers" / "diabetes.yaml"), models["query"],
-                              models["answer"], fallback_model=models["sql_fallback"])
+                              models["answer"], fallback_model=models["sql_fallback"], votes=votes)
 
         def system(question: str) -> SystemOutput:
             ans = assistant.ask(question)
@@ -124,6 +125,7 @@ def main() -> None:
     parser.add_argument("--golden", default=str(ROOT / "evals" / "golden" / "diabetes.yaml"))
     parser.add_argument("--only", help="comma-separated item ids")
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--votes", type=int, default=3, help="plans per question; the majority route wins")
     parser.add_argument("--no-mlflow", action="store_true", help="print the report only")
     parser.add_argument("--judge", default="judge", help="job or model id grading answers (assistant system)")
     parser.add_argument("--no-judge", action="store_true", help="skip grading answers")
@@ -151,7 +153,7 @@ def main() -> None:
 
     default_job = {"baseline": "sql_fallback", "semantic": "semantic_query",
                    "full": "semantic_query", "assistant": "semantic_query"}.get(args.system, "none")
-    system, model = build_system(args.system, args.model or default_job, con, items)
+    system, model = build_system(args.system, args.model or default_job, con, items, args.votes)
 
     judge, judge_name = None, "none"
     if args.system == "assistant" and not args.no_judge:  # only this system returns answer text
@@ -174,7 +176,7 @@ def main() -> None:
     with mlflow.start_run(run_name=f"{args.system}-{model}") as run:
         results = run_eval(system, items, con, workers=args.workers, judge=judge)
         summary = summarise(results)
-        params = {"system": args.system, "model": model, "judge": judge_name, "dataset": golden["dataset"],
+        params = {"system": args.system, "model": model, "votes": args.votes, "judge": judge_name, "dataset": golden["dataset"],
                   "golden": Path(args.golden).name, "n_items": len(items), "git_commit": git_commit()}
         log_to_mlflow(results, summary, params)
     print(format_report(results, summary))

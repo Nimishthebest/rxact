@@ -25,7 +25,9 @@ The system prompt is identical for every question of a dataset, so it is marked 
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 import duckdb
@@ -140,6 +142,7 @@ class Plan(BaseModel):
     interpretation: Interpretation | None = None
     attempts: int = 0
     errors: list[str] = []          # every problem seen, for debugging and evals
+    votes: dict[str, int] = {}      # VotingPlanner: how many independent plans chose each route
 
 
 # ---- prompt -----------------------------------------------------------------------------------
@@ -270,3 +273,42 @@ class SemanticQueryGenerator:
 
     def _fact_of(self, metric: str) -> str:
         return self.layer.measure(next(iter(sorted(self.layer.base_measures(metric))))).table
+
+
+# ---- majority vote ----------------------------------------------------------------------------
+
+# Tie-break when no route has a majority: prefer routes that still help the user.
+ROUTE_PREFERENCE: list[Route] = ["semantic", "decompose", "unsupported", "clarify", "refuse", "failed"]
+
+
+def choose_by_vote(plans: list[Plan]) -> Plan:
+    """The most common route wins; ties go to the route earliest in ROUTE_PREFERENCE.
+    Returns the first plan with the winning route, with the vote counts attached."""
+    counts = Counter(p.route for p in plans)
+    best = max(counts.values())
+    winner = min((r for r, n in counts.items() if n == best), key=ROUTE_PREFERENCE.index)
+    chosen = next(p for p in plans if p.route == winner)
+    return chosen.model_copy(update={"votes": dict(counts)})
+
+
+class VotingPlanner:
+    """Runs the planner several times in parallel and keeps the majority route.
+
+    Why: the LLM's reading of a borderline question varies between calls (the same question was
+    refused in one run out of three). A single odd reading should be outvoted, not shown to the
+    user. Cost: `votes` x the planning calls (cheap: the system prompt is cached); no extra waiting,
+    because the calls run at the same time. Each vote is a complete plan (with its own retry).
+    """
+
+    def __init__(self, planner: SemanticQueryGenerator, votes: int = 3):
+        if votes < 1:
+            raise ValueError("votes must be at least 1")
+        self.planner = planner
+        self.votes = votes
+
+    def plan(self, question: str) -> Plan:
+        if self.votes == 1:
+            return self.planner.plan(question)
+        with ThreadPoolExecutor(max_workers=self.votes) as pool:
+            plans = list(pool.map(self.planner.plan, [question] * self.votes))
+        return choose_by_vote(plans)

@@ -37,7 +37,7 @@ from pharmasql.evals.compare import QueryResult, run_query
 from pharmasql.guardrails import harden_connection
 from pharmasql.llm.answer import Section, write_answer
 from pharmasql.llm.fallback import FallbackResult, FallbackSQLWriter
-from pharmasql.llm.semantic_query import Plan, SemanticQueryGenerator, describe_data_range
+from pharmasql.llm.semantic_query import Plan, SemanticQueryGenerator, VotingPlanner, describe_data_range
 from pharmasql.semantic.loader import load_layer
 from pharmasql.semantic.models import SemanticLayer
 from pharmasql.semantic.query import SemanticQuery
@@ -76,23 +76,25 @@ class State(TypedDict, total=False):
 
 class Assistant:
     def __init__(self, con: duckdb.DuckDBPyConnection, layer: SemanticLayer, query_model, answer_model,
-                 fallback_model=None):
+                 fallback_model=None, votes: int = 3):
+        """votes: independent plans per question; the majority route wins (llm/semantic_query.py)."""
         self.con = harden_connection(con)
         self.layer = layer
         self.data_range = describe_data_range(con, layer)
-        self.planner = SemanticQueryGenerator(layer, build_value_index(con, layer), query_model, self.data_range)
+        self.planner = VotingPlanner(
+            SemanticQueryGenerator(layer, build_value_index(con, layer), query_model, self.data_range), votes)
         self.answer_model = answer_model
         self.fallback = FallbackSQLWriter(con, layer, fallback_model, self.data_range) if fallback_model else None
         self.graph = self._build_graph()
 
     @classmethod
     def from_files(cls, data_files: list[Path], layer_path: Path, query_model, answer_model,
-                   fallback_model=None) -> Assistant:
+                   fallback_model=None, votes: int = 3) -> Assistant:
         from pharmasql.ingest import connect, load_files
 
         con = connect()
         load_files(data_files, con)
-        return cls(con, load_layer(layer_path), query_model, answer_model, fallback_model)
+        return cls(con, load_layer(layer_path), query_model, answer_model, fallback_model, votes)
 
     def ask(self, question: str) -> Answer:
         return self.graph.invoke({"question": question})["answer"]
