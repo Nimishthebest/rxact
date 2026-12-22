@@ -1,9 +1,44 @@
-# pharma-semantic-sql
+# Pharma Semantic SQL
 
-Governed text-to-SQL for pharma commercial data: a semantic layer, a compiler that turns structured
-queries into SQL, an LLM fallback, guardrails and evals. Built with LangChain, LangGraph, MLflow and DuckDB.
+**The compiler writes the SQL. GenAI is the backup.**
 
-> Work in progress — see the project document for scope, architecture and plan.
+Ask about prescriptions, payers and rep calls in plain English, and get a number you can check. Upload Excel or CSV
+files, approve what each metric means, then chat with your data.
+
+![How a question becomes an answer: Claude Haiku reads it, the compiler builds the SQL when an approved metric covers it, Claude Sonnet writes the SQL when none does, and both go through the same read-only checks](docs/architecture.png)
+
+## Why
+
+One brand's market share for one quarter can be 18.2%, 37.2% or 49.8%. All three are correct: they count the whole
+market, the drug class, or prescriptions new to a brand. An AI writing SQL on its own has to guess which one you meant,
+and may guess differently next time. Here your team approves one definition, and the compiler uses it every time.
+
+## How it works
+
+1. **Claude Haiku reads the question.** It picks a metric, filters and dates from the approved list, and writes no SQL.
+   Three readings run at once and the majority wins.
+2. **Code picks the path.** If an approved metric covers the question, the compiler builds the SQL from its formula.
+3. **Claude Sonnet is the backup.** When no metric fits, it writes the SQL, states its assumptions, and the answer is
+   labelled.
+4. **Code checks and runs it.** One read-only query, on a locked DuckDB database on your computer.
+5. **You get** the insight in words, a chart, a table and the SQL behind it. If the data can't answer, it asks back or
+   says no.
+
+## Results
+
+| 31 test questions, diabetes data | Right |
+|---|---|
+| AI writing SQL on its own (Claude Sonnet) | 16 |
+| This system | **24** |
+| This system, on the 25 questions an approved metric covers | **22 of 25** |
+
+An answer counts only when the whole result matches one checked by hand. Four of the seven misses are questions no
+definition covers, and those answers carry a warning. All data here is synthetic; the system has not been tested on a
+company's live data.
+
+## Built with
+
+Claude Haiku and Sonnet, LangGraph, LangChain, sqlglot, DuckDB, FastAPI, MLflow, React, TypeScript and Tailwind CSS.
 
 ## Quickstart
 
@@ -74,6 +109,7 @@ config/models.yaml        which Claude model does which job
 semantic_layers/          one YAML per dataset: tables, joins, readable labels for codes, metric definitions
 evals/golden/             golden question sets (question, expected path, gold SQL, key facts)
 tests/                    pytest
+docs/                     architecture image, and an animated page (open architecture.html in a browser)
 ```
 
 ## Synthetic datasets (fictional, end June 2026)
