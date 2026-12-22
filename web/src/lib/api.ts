@@ -1,6 +1,7 @@
 // Calls to the FastAPI server (src/pharmasql/api.py). Every error message can be shown to the person.
 
-export interface Dataset { name: string; description: string; uploaded: boolean }
+/** loaded: its files are in memory, so the first question is quick. */
+export interface Dataset { name: string; description: string; loaded: boolean; uploaded: boolean; examples: string[] }
 export interface Table { name: string; source: string; rows: number; notes: string[]; columns: { name: string; role: string; examples: string[] }[] }
 /** total: its value over all the data; null = it doesn't run. */
 export interface Metric { name: string; label: string; description: string; formula: string; total: string | null }
@@ -20,7 +21,8 @@ async function call<T>(path: string, options?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, options);
-  } catch {
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
     throw new Error("Can’t reach the server. Check that scripts/serve.py is still running, then try again.");
   }
   const body = await res.json().catch(() => null);
@@ -39,8 +41,8 @@ export function uploadFiles(name: string, files: File[]) {
   return call<Upload>("/uploads", { method: "POST", body });
 }
 
-const post = <T,>(path: string, body: unknown) =>
-  call<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post = <T,>(path: string, body: unknown, signal?: AbortSignal) =>
+  call<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
 const uploadPath = (name: string) => `/uploads/${encodeURIComponent(name)}`;
 
 export const getUpload = (name: string) => call<Upload>(uploadPath(name));
@@ -54,5 +56,24 @@ export const approve = (name: string, body: { metrics: MetricEdit[] } | { layer_
 export const title = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " ");
 
 export const definitionsUrl = (name: string) => `/setup.html?name=${encodeURIComponent(name)}`;
-// Not rebuilt in React yet (frontend/).
 export const chatUrl = (name: string) => `/chat.html?data=${encodeURIComponent(name)}`;
+
+// ---- the chat ----------------------------------------------------------------------------------
+
+export interface Part {
+  question: string; role: string; purpose: string | null;
+  source: string;                                  // "semantic" (approved metrics) or "fallback" (SQL the AI wrote)
+  assumptions: string[]; sql: string; explain: { label: string; value: string }[];
+  headers: { label: string; kind: string; measure: boolean }[];
+  rows: (string | number | boolean | null)[][];    // raw values, for bar lengths and charts only
+  cells: string[][];                               // the same rows as text, formatted exactly as in the answer
+  total_rows: number; truncated: boolean;
+}
+export interface Reply {
+  question: string; understood_as: string | null; status: string; answer: string; suggestion: string | null; parts: Part[];
+}
+export interface HistoryTurn { question: string; understood_as: string | null; answer: string }
+
+/** The server stores no chats: each question carries the turns before it. */
+export const ask = (body: { dataset: string; question: string; analyst: boolean; history: HistoryTurn[] }, signal: AbortSignal) =>
+  post<Reply>("/ask", body, signal);

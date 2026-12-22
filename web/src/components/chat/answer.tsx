@@ -1,0 +1,89 @@
+import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { Prose } from "@/components/chat/prose";
+import { CopyButton, Result, worthShowing } from "@/components/chat/result";
+import { Problem } from "@/components/problem";
+import { Button } from "@/components/ui/button";
+import type { Part } from "@/lib/api";
+import type { Turn } from "@/lib/chats";
+
+const KIND: Record<string, string> = { refuse: "This data can’t answer that", unsupported: "This data can’t answer that", failed: "No answer this time" };
+
+/** One question and its answer: the sentence, the result, then where it came from. */
+export function Answer({ turn, dataset, busy, again }: { turn: Turn; dataset: string; busy: boolean; again: (analyst: boolean) => void }) {
+  const { reply, error, started } = turn;
+  const tryAgain = <Button className="justify-self-start" disabled={busy} onClick={() => again(turn.analyst)}>Try again</Button>;
+  const shown = reply?.parts.filter(worthShowing) ?? [];
+  return (
+    <article id={turn.id} className="grid content-start gap-5 border-b py-8 last:min-h-[100cqh] last:border-b-0 *:min-w-0">
+      <h2 className="type-heading wrap-anywhere">{turn.question}</h2>
+      {started ? <Waiting since={started} loading={turn.loading ? dataset : ""} /> : (
+        <>
+          {error && <><Problem>{error}</Problem>{tryAgain}</>}
+          {reply && (
+            <>
+              {reply.understood_as && <p className="type-ui font-normal text-muted-foreground">Understood as: <b className="text-foreground">{reply.understood_as}</b></p>}
+              <div className="grid gap-3">
+                {KIND[reply.status] && <p className="type-ui font-semibold text-muted-foreground">{KIND[reply.status]}</p>}
+                <Prose text={reply.answer} />
+              </div>
+              {reply.status === "failed" && !error && tryAgain}
+              {shown.map((part, i) => (
+                <figure key={i} className="grid gap-3 *:min-w-0">
+                  {shown.length > 1 && <figcaption className="type-subheading">{part.question}
+                    {part.role === "supporting" && <span className="type-small block text-muted-foreground">Added by analyst mode: {part.purpose ?? "supporting view"}</span>}</figcaption>}
+                  <Result part={part} />
+                </figure>
+              ))}
+              {reply.suggestion && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted px-4 py-3">
+                  <p className="type-ui min-w-[200px] flex-1 font-normal">{reply.suggestion}</p>
+                  <Button disabled={busy} onClick={() => again(true)}>Run with analyst mode</Button>
+                </div>
+              )}
+              {reply.parts.length > 0 && <Workings parts={reply.parts} />}
+            </>
+          )}
+        </>
+      )}
+      <p role="status" className="sr-only">{started ? "Working on your question" : error ? "" : "Answer ready"}</p>
+    </article>
+  );
+}
+
+function Waiting({ since, loading }: { since: number; loading: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  const seconds = Math.max(0, Math.round((now - since) / 1000));
+  return (
+    <p className="type-ui flex items-center gap-3 font-normal text-muted-foreground"><span className="loading-pill shrink-0" />
+      <span>{loading ? `Loading the ${loading} files first. This happens once and takes about 15 seconds.` : "Working on it."} {seconds} s</span></p>
+  );
+}
+
+function Workings({ parts }: { parts: Part[] }) {
+  const written = parts.filter((p) => p.source === "fallback").length;
+  return (
+    <details className="group">
+      <summary className="type-ui flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 [&::-webkit-details-marker]:hidden">
+        {written ? <span className="rounded-pill bg-caution-soft px-3 py-1 font-semibold text-caution">{written === parts.length ? "SQL written by AI" : "Approved metrics and SQL written by AI"}</span>
+          : <span className="rounded-pill bg-approved-soft px-3 py-1 font-semibold text-approved">From approved metrics</span>}
+        <span className="flex items-center gap-1 text-muted-foreground"><ChevronRight className="size-4 transition-transform group-open:rotate-90" aria-hidden="true" />How this was worked out</span>
+      </summary>
+      {parts.map((part, i) => (
+        <section key={i} className="mt-4 grid gap-4 *:min-w-0">
+          {parts.length > 1 && <h3 className="type-subheading">{part.question}</h3>}
+          {part.explain.length > 0 && <dl className="type-ui divide-y font-normal">{part.explain.map((f) => (
+            <div key={f.label} className="grid gap-x-4 py-2 sm:grid-cols-[200px_1fr]"><dt className="text-muted-foreground">{f.label}</dt><dd className="wrap-anywhere">{f.value}</dd></div>
+          ))}</dl>}
+          {part.assumptions.length > 0 && <div className="grid gap-2"><h4 className="type-ui font-semibold">Assumptions the AI made</h4>
+            <ul className="type-ui grid list-disc gap-1 pl-5 font-normal">{part.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></div>}
+          <div className="overflow-hidden rounded-md border">
+            <div className="type-ui flex items-center justify-between border-b bg-muted py-1 pr-1 pl-4 font-semibold">SQL that ran<CopyButton text={part.sql}>Copy SQL</CopyButton></div>
+            <pre tabIndex={0} className="type-sql max-h-[420px] overflow-auto p-4">{part.sql}</pre>
+          </div>
+        </section>
+      ))}
+    </details>
+  );
+}

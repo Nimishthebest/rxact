@@ -17,7 +17,7 @@ const API = "http://127.0.0.1:8000";
 export default defineConfig({
   plugins: [react(), tailwindcss(), contentSecurityPolicy],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
-  build: { assetsInlineLimit: 0, rolldownOptions: { input: ["index.html", "setup.html"] } },
-  // `npm run dev`: this page from Vite, the API and the chat page (not rebuilt yet) from scripts/serve.py
-  server: { host: "127.0.0.1", proxy: Object.fromEntries(["/datasets", "/uploads", "/ask", "/health", "/chat"].map((p) => [p, API])) },
+  build: { assetsInlineLimit: 0, rolldownOptions: { input: ["index.html", "setup.html", "chat.html"] } },
+  // `npm run dev`: the pages from Vite, the API from scripts/serve.py
+  server: { host: "127.0.0.1", proxy: Object.fromEntries(["/datasets", "/uploads", "/ask", "/health"].map((p) => [p, API])) },
 });
