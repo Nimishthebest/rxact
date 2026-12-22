@@ -9,14 +9,14 @@ export function GroupedBars({ data: { title, series, groups } }: { data: GroupDa
     <div>
       {title && <p className="type-ui mb-2 font-semibold">{title}</p>}
       <Legend names={series} />
-      <ul className="type-ui divide-y border-y font-normal">
-        {groups.map((g) => (
+      <ul className="type-ui divide-y border-t font-normal">
+        {groups.map((g, row) => (
           <li key={g.name} className="grid items-center gap-x-4 gap-y-1 py-2.5 sm:grid-cols-[160px_1fr]">
             <span className="wrap-anywhere">{g.name}</span>
             <ul className="grid gap-0.5">{g.bars.map((b, i) => (
               <li key={series[i]} className="flex items-center gap-2">
                 <span className="sr-only">{series[i]}</span>
-                {b ? <><span className="flex min-w-0 flex-1"><i aria-hidden="true" className={cn("h-3 min-w-0.5 rounded-r-[4px]", BG[i])} style={{ width: `${(100 * b.value) / max}%` }} /></span><span className="type-small min-w-14 text-right">{b.text}</span></>
+                {b ? <><span className="flex min-w-0 flex-1"><i aria-hidden="true" className={cn("bar h-4 min-w-0.5 rounded-r-[5px]", BG[i])} style={{ width: `${(100 * b.value) / max}%`, animationDelay: `${0.25 + Math.min(row, 12) * 0.07 + i * 0.05}s` }} /></span><span className="type-small min-w-14 text-right">{b.text}</span></>
                   : <span className="type-small text-muted-foreground">No data</span>}
               </li>
             ))}</ul>

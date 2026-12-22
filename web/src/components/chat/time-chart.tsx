@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { FILL, Legend, STROKE } from "@/components/chat/series";
 import type { TimeData } from "@/lib/charts";
 import { cn } from "@/lib/utils";
@@ -10,11 +10,11 @@ function ticksFor(max: number) {
   return Array.from({ length: Math.ceil(max / step - 1e-9) + 1 || 1 }, (_, i) => i * step);
 }
 
-const HEIGHT = 260, TOP = 16, BOTTOM = 32, LEFT = 52;
+const HEIGHT = 300, TOP = 16, BOTTOM = 32, LEFT = 52;
 
 /** Values over time: one line per series, or the series stacked into one column per date. */
 export function TimeChart({ data: { title, percent, dates, series }, stacked }: { data: TimeData; stacked?: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
+  const id = useId(), box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [at, setAt] = useState<number | null>(null);
   useEffect(() => {
@@ -63,9 +63,13 @@ export function TimeChart({ data: { title, percent, dates, series }, stacked }: 
             })) : (
               <>
                 {at !== null && <line x1={x(at)} x2={x(at)} y1={TOP} y2={y(0)} className="stroke-input" />}
-                {series.map((s, k) => <path key={s.name} d={path(k)} fill="none" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" className={stroke[k]} />)}
+                {one && series[0].values.every(Boolean) && <>
+                  <defs><linearGradient id={id} x1="0" x2="0" y1="0" y2="1"><stop stopColor="var(--chart-1)" stopOpacity=".22" /><stop offset="1" stopColor="var(--chart-1)" stopOpacity="0" /></linearGradient></defs>
+                  <path d={`${path(0)}V${y(0)}H${x(0)}Z`} fill={`url(#${id})`} className="drawn" />
+                </>}
+                {series.map((s, k) => <path key={s.name} d={path(k)} fill="none" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" className={cn("drawn", stroke[k])} />)}
                 {series.map((s, k) => { const i = at ?? n - 1, v = s.values[i]; return v && <circle key={s.name} cx={x(i)} cy={y(v.value)} r={5} strokeWidth={2} className={cn("stroke-background", fill[k])} />; })}
-                {end && at === null && <text x={x(n - 1) + 12} y={y(end.value) + 5} className="type-ui fill-foreground font-semibold">{end.text}</text>}
+                {end && at === null && <text x={x(n - 1) + 12} y={y(end.value) + 5} className="type-ui fill-foreground text-[15px] font-semibold">{end.text}</text>}
               </>
             )}
           </svg>

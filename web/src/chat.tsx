@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Plus, SlidersHorizontal, Square } from "lucide-react";
 import { Answer } from "@/components/chat/answer";
 import { DefinitionsPanel } from "@/components/chat/definitions-panel";
+import { Start } from "@/components/chat/start";
 import { Mark } from "@/components/mark";
 import { Problem } from "@/components/problem";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -79,6 +80,7 @@ export function Chat() {
       <aside className="flex w-[280px] shrink-0 flex-col border-r bg-sidebar max-md:hidden">
         <a href="/" className="type-ui flex h-16 shrink-0 items-center gap-2 px-5 font-semibold"><Mark />Pharma Semantic SQL</a>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+          {turns.length > 0 && <Button className="mt-1 mb-3 w-full" onClick={newChat}><Plus aria-hidden="true" />New chat</Button>}
           <nav aria-labelledby="data-label">
             <h2 id="data-label" className="type-small px-3 py-2 text-muted-foreground">Data</h2>
             <ul>{datasets?.map((d) => (
@@ -95,7 +97,6 @@ export function Chat() {
                 <li key={t.id}><button type="button" onClick={() => document.getElementById(t.id)?.scrollIntoView({ block: "start" })}
                   className="type-ui min-h-10 w-full rounded-md px-3 py-2 text-left font-normal transition-colors hover:bg-accent hover:text-accent-foreground"><span className="line-clamp-2 wrap-anywhere">{t.question}</span></button></li>
               ))}</ol>
-              <Button className="mt-3 ml-3" onClick={newChat}><Plus aria-hidden="true" />New chat</Button>
             </nav>
           )}
         </div>
@@ -103,24 +104,15 @@ export function Chat() {
       </aside>
 
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div ref={log} className="relative min-h-0 flex-1 overflow-y-auto px-4 [container-type:size] sm:px-8">
+        <div ref={log} className="relative min-h-0 flex-1 overflow-y-auto px-4 [container-type:size] [scrollbar-gutter:stable_both-edges] [scrollbar-width:thin] sm:px-8">
+          {dataset && !turns.length && <Start dataset={dataset} examples={examples} onAsk={(q) => void run(dataset, q, analyst)} />}
           <div className="mx-auto max-w-[800px]">
             {failure && <div className="grid justify-items-start gap-4 py-12"><Problem>{failure}</Problem><Button onClick={load}>Try again</Button></div>}
             {datasets?.length === 0 && <p className="type-body py-12">No datasets yet. Run scripts/generate_synthetic_data.py, then restart the server.</p>}
-            {dataset && !turns.length && (
-              <div className="grid gap-4 py-10 md:py-16">
-                <h1 className="type-title text-balance max-sm:text-[30px]">Ask the {dataset.name.replaceAll("_", " ")} data a question</h1>
-                <p className="type-body text-muted-foreground">{dataset.description}</p>
-                {examples.length > 0 && <h2 className="type-ui mt-4 font-semibold">Try one of these</h2>}
-                <ul className="grid gap-3 sm:grid-cols-2">{examples.map((q) => (
-                  <li key={q}><button type="button" onClick={() => void run(dataset, q, analyst)} className="type-ui h-full w-full rounded-md border border-input bg-background px-4 py-3 text-left transition-colors hover:bg-accent hover:text-accent-foreground">{q}</button></li>
-                ))}</ul>
-              </div>
-            )}
             {dataset && turns.map((t) => <Answer key={t.id} turn={t} dataset={title(dataset.name)} busy={!!busy} again={(withAnalyst) => void run(dataset, t.question, withAnalyst, t)} />)}
           </div>
         </div>
-        {dataset && <Composer {...{ input, analyst, setAnalyst, stop }} key={dataset.name} busy={!!busy} onAsk={(q) => void run(dataset, q, analyst)}
+        {dataset && <Composer {...{ input, analyst, setAnalyst, stop }} wide={!turns.length && !editing} key={dataset.name} busy={!!busy} onAsk={(q) => void run(dataset, q, analyst)}
           placeholder={turns.length ? "Ask a follow-up" : `Ask about the ${dataset.name.replaceAll("_", " ")} data`} />}
       </main>
 
@@ -130,8 +122,8 @@ export function Chat() {
   );
 }
 
-function Composer({ input, busy, analyst, setAnalyst, placeholder, onAsk, stop }: {
-  input: React.RefObject<HTMLTextAreaElement | null>; busy: boolean; analyst: boolean; setAnalyst: (on: boolean) => void;
+function Composer({ input, busy, wide, analyst, setAnalyst, placeholder, onAsk, stop }: {
+  input: React.RefObject<HTMLTextAreaElement | null>; busy: boolean; wide: boolean; analyst: boolean; setAnalyst: (on: boolean) => void;
   placeholder: string; onAsk: (question: string) => void; stop: () => void;
 }) {
   const [text, setText] = useState("");
@@ -144,19 +136,19 @@ function Composer({ input, busy, analyst, setAnalyst, placeholder, onAsk, stop }
   const send = () => { if (!busy && text.trim()) { onAsk(text.trim()); setText(""); } input.current?.focus(); };
 
   return (
-    <div className="shrink-0 px-4 pt-2 pb-4 sm:px-8">
-      <form onSubmit={(e) => { e.preventDefault(); send(); }} className="mx-auto max-w-[800px] rounded-lg border border-input bg-card p-3 shadow-raised focus-within:border-ring">
+    <div className="relative z-3 shrink-0 bg-background px-4 pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-8 before:bg-linear-to-t before:from-background sm:px-8">
+      <form onSubmit={(e) => { e.preventDefault(); send(); }} className={cn("mx-auto max-w-[800px] rounded-[26px] border border-input bg-card p-3 shadow-raised transition-[border-color,box-shadow,max-width] duration-500 ease-join focus-within:border-ring focus-within:ring-4 focus-within:ring-ring/12", wide && "min-[1430px]:max-w-[1120px]")}>
         <textarea ref={input} rows={1} maxLength={1000} autoComplete="off" aria-label="Your question" placeholder={placeholder} value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
           className="type-body block max-h-40 w-full resize-none bg-transparent px-2 py-1 outline-none placeholder:text-muted-foreground" />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
           <label className="type-ui flex min-h-10 cursor-pointer items-center gap-2 px-2">
-            <input type="checkbox" checked={analyst} onChange={(e) => setAnalyst(e.target.checked)} className="size-4 shrink-0 accent-primary" />
+            <input type="checkbox" checked={analyst} onChange={(e) => setAnalyst(e.target.checked)} role="switch" className="relative h-[22px] w-[38px] shrink-0 cursor-pointer appearance-none rounded-pill bg-input transition-colors duration-300 before:absolute before:top-[3px] before:left-[3px] before:size-4 before:rounded-full before:bg-white before:transition-transform before:duration-300 before:ease-join checked:bg-primary checked:before:translate-x-4 dark:checked:before:bg-primary-foreground" />
             <span>Analyst mode <span className="type-small text-muted-foreground max-sm:hidden">adds up to two supporting views. A little slower.</span></span>
           </label>
-          {busy ? <Button onClick={stop}><Square aria-hidden="true" />Stop</Button>
-            : <Button type="submit" variant="primary" disabled={!text.trim()}><ArrowUp aria-hidden="true" />Ask</Button>}
+          {busy ? <Button className="rounded-pill" onClick={stop}><Square aria-hidden="true" />Stop</Button>
+            : <Button type="submit" variant="primary" disabled={!text.trim()} className="rounded-pill disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"><ArrowUp aria-hidden="true" />Ask</Button>}
         </div>
       </form>
     </div>

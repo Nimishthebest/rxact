@@ -32,28 +32,32 @@ export function Result({ part }: { part: Part }) {
   const [picked, setPicked] = useState(0);
   const [all, setAll] = useState(false);
   const view = views[picked] ?? views[0], view0 = views[0].kind, rest = part.cells.length - FIRST_ROWS;
+  const copy = <CopyButton text={[part.headers.map((h) => h.label), ...part.cells].map((r) => r.join("\t")).join("\n")}>Copy table</CopyButton>;
   return (
-    <>
+    <div className="grid gap-5 rounded-lg border bg-card p-4 *:min-w-0 sm:p-6">
       {views.length > 1 && (
-        <div role="group" aria-label="Show as" className="flex w-fit flex-wrap rounded-md bg-muted p-1">
-          {views.map(({ kind }, i) => {
-            const { label, Icon } = VIEWS[kind === "table" && view0 === "table" ? "grouped" : kind];      // first choice: that table has bars in it
-            return <button key={kind} type="button" aria-pressed={view.kind === kind} onClick={() => setPicked(i)}
-              className={cn("type-ui flex min-h-8 items-center gap-2 rounded-sm px-3 text-muted-foreground", view.kind === kind && "bg-background font-semibold text-foreground shadow-sm")}>
-              <Icon className="size-4" aria-hidden="true" />{label}</button>;
-          })}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div role="group" aria-label="Show as" className="flex w-fit flex-wrap rounded-pill bg-muted p-1">
+            {views.map(({ kind }, i) => {
+              const { label, Icon } = VIEWS[kind === "table" && view0 === "table" ? "grouped" : kind];      // first choice: that table has bars in it
+              return <button key={kind} type="button" aria-pressed={view.kind === kind} onClick={() => setPicked(i)}
+                className={cn("type-ui flex min-h-9 items-center gap-2 rounded-pill px-4 text-muted-foreground transition-colors", view.kind === kind ? "bg-background font-semibold text-foreground shadow-sm" : "hover:text-foreground")}>
+                <Icon className="size-4" aria-hidden="true" />{label}</button>;
+            })}
+          </div>
+          {copy}
         </div>
       )}
       {view.kind === "line" || view.kind === "stacked" ? <TimeChart key={view.kind} data={view.data} stacked={view.kind === "stacked"} />
         : view.kind === "grouped" ? <GroupedBars data={view.data} />
         : view.kind === "donut" ? <Donut data={view.data} />
         : <Table part={part} rows={all ? part.cells.length : FIRST_ROWS} />}
-      <div className="-ml-4 flex flex-wrap">
-        {view.kind === "table" && !all && rest > 0 && <Button variant="ghost" onClick={() => setAll(true)}>
-          {part.truncated ? `Show the first ${part.cells.length} of ${part.total_rows.toLocaleString("en-US")} rows` : `Show all ${part.cells.length} rows`}</Button>}
-        <CopyButton text={[part.headers.map((h) => h.label), ...part.cells].map((r) => r.join("\t")).join("\n")}>Copy table</CopyButton>
-      </div>
-    </>
+      {(views.length < 2 || (view.kind === "table" && !all && rest > 0)) && <div className="-mx-4 -mt-2 -mb-1 flex flex-wrap justify-between">
+        {view.kind === "table" && !all && rest > 0 ? <Button variant="ghost" onClick={() => setAll(true)}>
+        {part.truncated ? `Show the first ${part.cells.length} of ${part.total_rows.toLocaleString("en-US")} rows` : `Show all ${part.cells.length} rows`}</Button> : <span />}
+        {views.length < 2 && copy}
+      </div>}
+    </div>
   );
 }
 
@@ -73,12 +77,12 @@ function Table({ part, rows }: { part: Part; rows: number }) {
       <table className="type-ui w-full font-normal">
         <thead><tr>{part.headers.map((h, c) => <th key={c} scope="col" className={cn("border-b border-input px-3 py-2 text-left font-semibold first:pl-0 last:pr-0", number[c] && "text-right")}>{h.label}</th>)}</tr></thead>
         <tbody>{part.cells.slice(0, rows).map((cells, r) => (
-          <tr key={r}>{cells.map((text, c) => (
-            <td key={c} className={cn("border-b px-3 py-2.5 first:pl-0 last:pr-0", number[c] && "text-right whitespace-nowrap", part.headers[c].kind === "date" && "whitespace-nowrap", bars?.column === c && "w-1/2")}>
+          <tr key={r} className="last:*:border-b-0">{cells.map((text, c) => (
+            <td key={c} className={cn("border-b px-3 py-3 first:pl-0 last:pr-0", number[c] && "text-right whitespace-nowrap", part.headers[c].kind === "date" && "whitespace-nowrap", bars?.column === c && "w-1/2")}>
               {bars?.column === c ? (
                 <span className="flex items-center justify-end gap-3">
-                  <span aria-hidden="true" className="h-3 min-w-12 flex-1"><span className="block h-full rounded-r-[4px] bg-chart-1" style={{ width: bars.width(r) }} /></span>
-                  <span className="min-w-14">{text}</span>
+                  <span aria-hidden="true" className="h-5 min-w-12 flex-1"><span className="bar block h-full rounded-r-[6px] bg-chart-1" style={{ width: bars.width(r), animationDelay: `${0.25 + Math.min(r, 12) * 0.07}s` }} /></span>
+                  <b className="min-w-14 text-[15px]">{text}</b>
                 </span>
               ) : text}
             </td>

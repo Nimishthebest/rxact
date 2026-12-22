@@ -16,13 +16,13 @@ export function Answer({ turn, dataset, busy, again }: { turn: Turn; dataset: st
   const tryAgain = <Button className="justify-self-start" disabled={busy} onClick={() => again(turn.analyst)}>Try again</Button>;
   const shown = reply?.parts.filter(worthShowing) ?? [];
   return (
-    <article id={turn.id} className="grid content-start gap-5 border-b py-8 last:min-h-[100cqh] last:border-b-0 *:min-w-0">
-      <h2 className="type-heading wrap-anywhere">{turn.question}</h2>
+    <article id={turn.id} className="grid content-start gap-6 py-8 last:min-h-[100cqh] *:min-w-0">
+      <h2 className="type-body max-w-[85%] justify-self-end rounded-[22px] rounded-br-[6px] bg-accent px-5 py-3 font-semibold text-accent-foreground wrap-anywhere motion-safe:animate-rise">{turn.question}</h2>
       {started ? <Waiting since={started} loading={turn.loading ? dataset : ""} /> : (
         <>
           {error && <><Problem>{error}</Problem>{tryAgain}</>}
           {reply && (
-            <>
+            <div className="arrive grid gap-6 *:min-w-0">
               {reply.understood_as && <p className="type-ui font-normal text-muted-foreground">Understood as: <b className="text-foreground">{reply.understood_as}</b></p>}
               {reply.parts.length > 0 && <Source parts={reply.parts} />}
               <div className="grid gap-3">
@@ -38,13 +38,13 @@ export function Answer({ turn, dataset, busy, again }: { turn: Turn; dataset: st
                 </figure>
               ))}
               {reply.suggestion && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted py-3 pr-3 pl-5">
                   <p className="type-ui min-w-[200px] flex-1 font-normal">{reply.suggestion}</p>
-                  <Button disabled={busy} onClick={() => again(true)}>Run with analyst mode</Button>
+                  <Button className="rounded-pill" disabled={busy} onClick={() => again(true)}>Run with analyst mode</Button>
                 </div>
               )}
               {reply.parts.length > 0 && <Workings parts={reply.parts} />}
-            </>
+            </div>
           )}
         </>
       )}
@@ -58,8 +58,11 @@ function Waiting({ since, loading }: { since: number; loading: string }) {
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
   const seconds = Math.max(0, Math.round((now - since) / 1000));
   return (
+    <div className="grid gap-6 motion-safe:animate-rise">
     <p className="type-ui flex items-center gap-3 font-normal text-muted-foreground"><span className="loading-pill shrink-0" />
       <span>{loading ? `Loading the ${loading} files first. This happens once and takes about 15 seconds.` : "Working on it."} {seconds} s</span></p>
+    <div aria-hidden="true" className="dot-bars grid gap-3">{[92, 78, 64, 52, 43].map((w, i) => <i key={w} style={{ width: `${w}%`, animationDelay: `${i * 0.12}s` }} />)}</div>
+    </div>
   );
 }
 
@@ -79,12 +82,12 @@ export function Source({ parts }: { parts: Part[] }) {
 
 export function Workings({ parts }: { parts: Part[] }) {
   return (
-    <details className="group">
-      <summary className="type-ui flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 [&::-webkit-details-marker]:hidden">
+    <details className="group rounded-lg border open:pb-5">
+      <summary className="type-ui flex min-h-12 rounded-lg px-4 transition-colors hover:bg-accent sm:px-5 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-1 text-muted-foreground"><ChevronRight className="size-4 transition-transform group-open:rotate-90" aria-hidden="true" />How this was worked out</span>
       </summary>
       {parts.map((part, i) => (
-        <section key={i} className="mt-4 grid gap-4 *:min-w-0">
+        <section key={i} className="mt-3 grid gap-4 px-4 *:min-w-0 sm:px-6">
           {parts.length > 1 && <h3 className="type-subheading">{part.question}</h3>}
           {part.explain.length > 0 && <dl className="type-ui divide-y font-normal">{part.explain.map((f) => (
             <div key={f.label} className="grid gap-x-4 py-2 sm:grid-cols-[200px_1fr]"><dt className="text-muted-foreground">{f.label}</dt><dd className="wrap-anywhere">{f.value}</dd></div>
