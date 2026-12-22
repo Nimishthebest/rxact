@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Only this server's own files may load or be called: no trackers, no CDNs, no inline scripts. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Pharma Semantic SQL</title>
+<meta name="description" content="Ask pharma commercial data questions in plain English and get numbers you can check.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="landing.css">
+</head>
+<body>
+<header class="hero">
+  <nav class="top" aria-label="Sections">
+    <a class="name" href="/"><img src="icon.svg" alt="" width="32" height="32">Pharma Semantic SQL</a>
+    <a href="#problem">The problem</a>
+    <a href="#how">How it works</a>
+    <a href="#upload">Your data</a>
+  </nav>
+  <div class="opening">
+    <div>
+      <h1>Ask your pharma data a question. Get a number you can check.</h1>
+      <p>Type a question in plain English, such as “What was our market share by region last quarter?” The answer comes from definitions your team approved, with the working shown.</p>
+      <p class="actions">
+        <a class="action solid big" href="#upload">Upload your data</a>
+        <a class="action big" href="chat.html?data=diabetes">Try the sample data</a>
+      </p>
+      <p class="by">Made by Nimish Shukla</p>
+    </div>
+    <div id="picture" class="picture"></div>
+  </div>
+</header>
+
+<main>
+  <section id="problem" class="band split">
+    <div>
+      <h2>One question, three market shares</h2>
+      <p>Ask for Glucavex’s market share in Q2 2026 and you can get any of these numbers. The SQL behind each one is correct. They just define “market share” differently.</p>
+      <p>That’s how pharma commercial teams end up arguing about numbers. Sales, brand and market access can pull from the same prescription data and still report different results. An AI that writes SQL on its own has the same problem: it picks a definition and doesn’t tell you which.</p>
+      <p>Here, your team picks the definition once. Every answer uses it, and every answer shows it.</p>
+    </div>
+    <figure class="shares">
+      <ul>
+        <li><b>18.2%</b><span class="track"><i></i></span><span>of all prescriptions in the market</span></li>
+        <li><b>37.2%</b><span class="track"><i></i></span><span>of prescriptions in its own drug class</span></li>
+        <li><b>49.8%</b><span class="track"><i></i></span><span>of prescriptions for patients new to a brand</span></li>
+      </ul>
+      <figcaption>Calculated from the diabetes sample data. Glucavex is a fictional brand.</figcaption>
+    </figure>
+  </section>
+
+  <section id="how" class="band tinted">
+    <h2>AI reads the question. Code calculates the number.</h2>
+    <p class="intro">AI is good with language and unreliable with arithmetic, so the numbers come from your definitions and plain code. Follow one real question through each step:</p>
+    <p class="asked">What is Glucavex market share by region in Q2 2026?</p>
+    <div class="flow">
+      <ol id="steps" class="steps"></ol>
+      <div id="artefact" class="artefact" aria-live="polite"></div>
+    </div>
+    <div class="cases">
+      <div><h3>It isn’t sure what you mean</h3><p>It asks you, then carries on with your reply. Follow-ups like “What about Q1?” work too.</p></div>
+      <div><h3>No definition covers it</h3><p>A stronger AI model writes the SQL. The answer carries a yellow warning and lists what the model assumed.</p></div>
+      <div><h3>The data can’t answer it</h3><p>It says so and doesn’t guess. “Drop all tables” gets a no as well.</p></div>
+      <div><h3>Your data stays as it is</h3><p>The database is locked: queries can read your tables, but can’t change them, open other files or reach the internet.</p></div>
+    </div>
+    <p class="stack">Built with Python, FastAPI, DuckDB, sqlglot, LangChain, LangGraph, MLflow and Claude.</p>
+  </section>
+
+  <section id="results" class="band split">
+    <div>
+      <h2>Definitions took it from 16 right to 24, out of 31</h2>
+      <p>The same 31 test questions went to an AI writing SQL on its own, and to this system. A question counts as right only when the whole result matches a hand-checked answer.</p>
+      <p>It isn’t perfect. Four of the seven misses are questions no definition covers, which is why those answers carry a warning.</p>
+    </div>
+    <figure class="score">
+      <p><b>16</b> AI writing SQL on its own</p>
+      <div class="pills" data-right="16"></div>
+      <p><b>24</b> This system</p>
+      <div class="pills" data-right="24"></div>
+      <figcaption>Diabetes sample data, tested in December 2026. One pill per question.</figcaption>
+    </figure>
+  </section>
+
+  <section id="upload" class="band upload">
+    <div class="own">
+      <h2>Upload your data here</h2>
+      <p>Excel or CSV files, with column names in the first row. Each sheet becomes a table.</p>
+      <form id="form">
+        <label class="drop" id="drop" for="files">
+          <input id="files" type="file" multiple accept=".xlsx,.xlsm,.csv">
+          <b>Choose files</b> or drop them here
+        </label>
+        <ul id="chosen" class="chosen"></ul>
+        <div id="more" hidden>
+          <label for="name">What should we call this data?</label>
+          <input id="name" type="text" maxlength="80" autocomplete="off">
+          <button class="action solid big" type="submit">Upload</button>
+        </div>
+        <p id="problem-text" class="caution" role="alert" hidden></p>
+      </form>
+      <div id="working" class="working" hidden><div id="loader"></div><p role="status">Reading your files</p></div>
+      <p class="small">Your files stay on this computer. To draft definitions and answer questions, column names, common values and results are sent to Claude, so don’t upload anything that identifies a patient.</p>
+    </div>
+    <div class="sample">
+      <h2>Want to try the sample data first?</h2>
+      <p>Two made-up markets, ready to ask about. No upload needed.</p>
+      <a href="chat.html?data=diabetes"><b>Diabetes</b> Weekly prescriptions, rep calls and payer plans for the brand Glucavex</a>
+      <a href="chat.html?data=immunology"><b>Immunology</b> Monthly prescriptions, rep calls and payer plans for the brand Dermavio</a>
+    </div>
+  </section>
+</main>
+<footer class="foot"><p>Made by <b>Nimish Shukla</b></p><p>All brands, prescribers and numbers in the sample data are fictional.</p></footer>
+<script type="module" src="landing.js"></script>
+</body>
+</html>

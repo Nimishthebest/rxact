@@ -2,7 +2,7 @@
 
 What goes in:   paths to .xlsx / .xls / .csv files
 What comes out: tables in a DuckDB database + a LoadReport saying what was loaded
-Who calls it:   the API upload endpoint (later), tests, and the eval scripts
+Who calls it:   the upload flow (uploads.py), tests, and the eval scripts
 
 Rules:
 - Data is loaded AS-IS. No values are changed or invented.
@@ -91,9 +91,11 @@ def _clean_frame(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, str]]:
     return df, dict(zip(normalised, original))
 
 
-def load_files(paths: list[str | Path], con: duckdb.DuckDBPyConnection) -> LoadReport:
-    """Load every sheet / CSV into its own table. Existing tables with the same name are replaced."""
+def load_files(paths: list[str | Path], con: duckdb.DuckDBPyConnection, taken: set[str] = frozenset()) -> LoadReport:
+    """Load every sheet / CSV into its own table. Two sheets with one name (Sheet1 in two files) both stay:
+    the second is named after its file too. taken: table names already used by earlier files."""
     loaded: list[LoadedTable] = []
+    used = set(taken)
     for path in map(Path, paths):
         if path.suffix.lower() in (".xlsx", ".xls", ".xlsm"):
             frames = pd.read_excel(path, sheet_name=None)  # {sheet_name: DataFrame}
@@ -107,6 +109,12 @@ def load_files(paths: list[str | Path], con: duckdb.DuckDBPyConnection) -> LoadR
                 continue
             df, colmap = _clean_frame(raw)
             table = to_snake(sheet if sheet is not None else path.stem)
+            if table in used:
+                table = base = f"{to_snake(path.stem)}_{table}"
+                k = 2
+                while table in used:
+                    table, k = f"{base}_{k}", k + 1
+            used.add(table)
             con.register("_incoming", df)
             con.execute(f'CREATE OR REPLACE TABLE "{table}" AS SELECT * FROM _incoming')
             con.unregister("_incoming")

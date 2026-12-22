@@ -1,0 +1,74 @@
+/* Shared by every page: colours, type, buttons, the capsule. */
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("fonts/schibsted-grotesk.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+/* Colours come from a two-tone capsule: a berry half, a coral half. Follows the system's light or dark setting. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #190b14);
+  --ink: light-dark(#23101b, #f7eaf0);
+  --soft: light-dark(#6d5162, #c3a3b3);
+  --rule: light-dark(#ecdfe5, #40233a);
+  --tint: light-dark(#fbf3f5, #27121f);
+  --link: light-dark(#a0124b, #ff9db6);
+  --bar: light-dark(#f0b3c3, #93345c);
+  --rail: light-dark(#521033, #32091f);
+  --rail-ink: #fff;
+  --rail-soft: #e7bccd;
+  --rail-on: light-dark(#6f1c48, #541536);
+  --coral: #ff8a73;
+  --coral-ink: #3a0a20;
+  --warn-bg: light-dark(#fff1cf, #3d2c07);
+  --warn-ink: light-dark(#533800, #ffe3a1);
+  --mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+}
+
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.55 "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+}
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+button, textarea, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--coral); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.action {
+  min-height: 40px; padding: 7px 15px; border: 1px solid var(--link); border-radius: 8px;
+  background: none; color: var(--link); font-size: 15px; font-weight: 600;
+}
+.action:hover { background: var(--tint); }
+.action:disabled { opacity: .5; cursor: default; }
+.action.solid { border-color: var(--coral); background: var(--coral); color: var(--coral-ink); font-weight: 700; }
+.action.solid:hover { background: var(--coral); filter: brightness(1.06); }
+a.action { display: inline-flex; align-items: center; text-decoration: none; }
+.action.big { min-height: 52px; padding: 10px 24px; font-size: 18px; border-radius: 10px; }
+.quiet { min-height: 36px; padding: 4px 0; border: 0; background: none; color: var(--link); font-size: 15px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+pre { margin: 4px 0 0; padding: 14px 16px; overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); font: 13.5px/1.5 var(--mono); tab-size: 2; }
+.caution { padding: 12px 15px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); font-size: 15px; }
+
+/* ---- the capsule: raw cells go in on the left, a chart comes out on the right (capsule.js) ---- */
+.capsule { display: block; width: 100%; height: auto; overflow: visible; }
+.capsule .half { transition: transform .7s cubic-bezier(.5, 0, .2, 1); }
+.capsule .grain { opacity: 0; }
+.capsule .column { transform-box: fill-box; transform-origin: bottom; }
+.capsule.running .grain { animation: cross 2.4s linear infinite; }
+.capsule.running .column { animation: grow 2.4s ease-in-out infinite alternate; }
+.capsule.closed .left { transform: translateX(70px); }
+.capsule.closed .right { transform: translateX(-70px); }
+.capsule.closed .grain { animation: none; }
+@keyframes cross { 0% { opacity: 0; transform: translateX(-18px); } 12%, 82% { opacity: 1; } 100% { opacity: 0; transform: translateX(176px); } }
+@keyframes grow { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, .pill { animation: none !important; transition: none !important; }
+  .capsule .grain { opacity: 1; }
+}

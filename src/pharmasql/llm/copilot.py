@@ -5,7 +5,7 @@ What goes in:   a HARDENED DuckDB connection with the dataset loaded, its Datase
                 person ("our brand is X", "this is the oncology market")
 What comes out: a DraftResult: the draft YAML, the open questions the person must answer, what was
                 left out and why, and the problems / warnings found when checking it against the data
-Who calls it:   scripts/draft_layer.py (later: the API upload flow)
+Who calls it:   scripts/draft_layer.py, and uploads.py for files uploaded on the web page
 
 Division of labour (the point of this file):
 - CODE profiles the data (column roles, value samples, join candidates by value containment) and
@@ -22,6 +22,8 @@ and only run on a hardened connection.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import duckdb
 import networkx as nx
@@ -270,7 +272,8 @@ class Copilot:
         self.max_attempts = max_attempts
 
     def draft(self, con: duckdb.DuckDBPyConnection, profile: DatasetProfile, report: LoadReport | None = None,
-              context: str = "") -> DraftResult:
+              context: str = "", on_step: Callable[[str], None] = lambda step: None) -> DraftResult:
+        """on_step is told what is happening now, for a progress display."""
         if not is_hardened(con):
             raise ValueError("refusing to run model-written expressions on a connection that is not hardened "
                              "(call pharmasql.guardrails.harden_connection after loading the data)")
@@ -283,12 +286,14 @@ class Copilot:
         res = DraftResult()
         while res.attempts < self.max_attempts:
             res.attempts += 1
+            on_step("Writing the definitions" if res.attempts == 1 else "Fixing what the check found")
             out = self.model.invoke(messages)
             raw: AIMessage = out["raw"]
             parsed: LayerDraft | None = out["parsed"]
             if parsed is None:
                 problems = [f"the response is invalid: {out['parsing_error']}"]
             else:
+                on_step("Checking every definition against your data")
                 res.layer_yaml, res.open_questions, res.left_out = parsed.layer_yaml, parsed.open_questions, parsed.left_out
                 res.layer, problems, res.warnings = check_draft(con, parsed.layer_yaml)
             res.history.append(problems)

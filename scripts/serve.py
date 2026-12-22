@@ -1,8 +1,8 @@
-"""Run the API on this machine only (127.0.0.1): there is no authentication yet.
+"""Run the web page and its API on this machine only (127.0.0.1): there is no authentication yet.
 
-    python scripts/serve.py                 # http://127.0.0.1:8000/docs to try it
+    python scripts/serve.py                 # open http://127.0.0.1:8000 (API test page: /docs)
     python scripts/serve.py --port 8001
-    python scripts/serve.py --allow-origin https://my-app.example   # another browser UI besides Lovable
+    python scripts/serve.py --allow-origin https://my-app.example   # a browser UI hosted elsewhere
 
 A dataset loads on its first question (a few seconds), then answers come from memory.
 The host is fixed on purpose: exposing the API (0.0.0.0, a tunnel, a server) waits for an API key

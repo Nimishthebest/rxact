@@ -1,13 +1,18 @@
 """HTTP API for the Ask screen (FastAPI). LOCAL ONLY until authentication and rate limits exist.
 
-What goes in:   JSON requests from a browser UI (Lovable) or curl
+What goes in:   JSON requests from the web page, another browser UI or curl
 What comes out: JSON: the answer, its route, and for every part the SQL, assumptions and result rows
-Who calls it:   scripts/serve.py runs it on 127.0.0.1; tests use create_app() with stand-in assistants
+Who calls it:   frontend/ (the web page); scripts/serve.py runs both on 127.0.0.1; tests use create_app() with stand-in assistants
 
 Endpoints
   GET  /health      liveness check
   GET  /datasets    datasets that have data AND an approved semantic layer (drafts never appear)
   POST /ask         {dataset, question, analyst, history} -> AskResponse
+  POST /uploads                  files -> a new dataset, loaded and profiled (uploads.py)
+  GET  /uploads/{name}           where it stands; the setup page polls this while definitions are drafted
+  POST /uploads/{name}/draft     start the copilot {notes, answers}
+  POST /uploads/{name}/approve   {metrics: edits} or {layer_yaml}: check, save, open for questions
+  GET  /            the web page (web/dist, then frontend/), same address as the API, so one command runs everything
   GET  /docs        interactive test page; /openapi.json is the spec a UI builder can read
 
 Design choices
@@ -17,13 +22,14 @@ Design choices
   are fine (the evals already ask in parallel).
 - Follow-ups: the browser sends the chat's earlier turns with each question (history). The server stores
   no chats, so nothing expires or leaks between users, and "New chat" is just an empty history.
-- CORS: only Lovable's domains and localhost may call the API from a browser. Chrome also asks before a
-  public site may reach localhost (Private Network Access); the reply allows it for those origins only.
+- Only pages on this machine may call the API from a browser (plus --allow-origin). Uploaded data is
+  private, so requests from any other site are refused, including plain form posts, which CORS alone
+  would let through, and unknown Host names (DNS rebinding).
 - Errors: a failed question still returns 200 with status "failed" (that is an answer). An exception
   returns 500 with a short message; details go to the server log, never to the browser.
 - The Anthropic key stays in the server's .env. Nothing in a response reveals it.
 
-Not here yet: authentication, rate limits, file upload / copilot drafts.
+Not here yet: authentication, rate limits.
 """
 
 from __future__ import annotations
@@ -39,16 +45,22 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from pharmasql.display import Column, Fact, describe_columns, example_questions, explain, format_cells, pretty_sql
+from pharmasql.evals import QueryResult
+from pharmasql.llm.answer import ranked_rows
 from pharmasql.llm.rewrite import MAX_TURNS, Turn
+from pharmasql.uploads import MAX_BYTES, MetricEdit, QuestionOut, UploadError, UploadOut, Uploads
 
 log = logging.getLogger("pharmasql.api")
 
 MAX_ROWS_RETURNED = 500   # a table on screen; the answer text already covers every row
-LOVABLE_ORIGINS = r"https://([a-z0-9-]+\.)*(lovable\.app|lovableproject\.com|lovable\.dev)"
 LOCAL_ORIGINS = r"http://(localhost|127\.0\.0\.1)(:\d+)?"
 
 
@@ -91,19 +103,35 @@ def default_sources(root: Path | None = None) -> list[DatasetSource]:
     """The datasets on disk, each with the models from config/models.yaml (built on first question)."""
     from pharmasql.config import ROOT
 
-    root = root or ROOT
+    return [source_on_disk(*found) for found in discover_datasets(root or ROOT)]
 
-    def builder(data_dir: Path, layer: Path):
-        def build():
-            from pharmasql.assistant import Assistant
-            from pharmasql.config import chat_model
 
-            return Assistant.from_files(sorted(data_dir.iterdir()), layer, chat_model("semantic_query"),
-                                        chat_model("answer"), fallback_model=chat_model("sql_fallback"),
-                                        analyst_model=chat_model("analyst"), rewrite_model=chat_model("rewrite"))
-        return build
+def build_assistant(con, layer):
+    """An Assistant on data that is already loaded, with the models from config/models.yaml."""
+    from pharmasql.assistant import Assistant
+    from pharmasql.config import chat_model
 
-    return [DatasetSource(name, layer, builder(data_dir, layer)) for name, data_dir, layer in discover_datasets(root)]
+    return Assistant(con, layer, chat_model("semantic_query"), chat_model("answer"),
+                     fallback_model=chat_model("sql_fallback"), analyst_model=chat_model("analyst"),
+                     rewrite_model=chat_model("rewrite"))
+
+
+def source_on_disk(name: str, data_dir: Path, layer_path: Path) -> DatasetSource:
+    def build():
+        from pharmasql.ingest import connect, load_files
+        from pharmasql.semantic import load_layer
+
+        con = connect()
+        load_files(sorted(data_dir.iterdir()), con)
+        return build_assistant(con, load_layer(layer_path))
+    return DatasetSource(name, layer_path, build)
+
+
+def default_uploads() -> Uploads:
+    from pharmasql.config import ROOT, chat_model
+    from pharmasql.llm.copilot import Copilot
+
+    return Uploads(ROOT / "data" / "uploads", lambda: Copilot(chat_model("copilot", max_tokens=32_000)), build_assistant)
 
 
 # ---- request / response -------------------------------------------------------------------------
@@ -124,8 +152,11 @@ class PartOut(BaseModel):
     query: dict | None = Field(None, description="the structured query, when the semantic path built the SQL")
     assumptions: list[str] = []
     sql: str
+    explain: list[Fact] = Field([], description="how the question was read: measure, split, filters, period")
     columns: list[str]
-    rows: list[list[Any]]
+    headers: list[Column] = Field(description="one per column: readable label, kind, and whether it is a measure")
+    rows: list[list[Any]] = Field(description="raw values; a ranking is sorted highest first")
+    cells: list[list[str]] = Field(description="the same rows as text, formatted exactly as in the answer")
     total_rows: int
     truncated: bool = Field(description=f"true when only the first {MAX_ROWS_RETURNED} rows are returned")
 
@@ -158,6 +189,18 @@ class DatasetOut(BaseModel):
     name: str
     description: str
     loaded: bool
+    uploaded: bool = Field(False, description="added by the person, not one of the sample datasets")
+    examples: list[str] = Field([], description="questions to start with, built from the layer's own names")
+
+
+class DraftRequest(BaseModel):
+    notes: str = Field("", max_length=4000, description="anything the files can't say, e.g. which brand is ours")
+    answers: list[QuestionOut] = Field([], description="open questions with the person's answer in `assumed`")
+
+
+class ApproveRequest(BaseModel):
+    metrics: list[MetricEdit] = []
+    layer_yaml: str | None = Field(None, max_length=400_000, description="a complete semantic layer instead of edits")
 
 
 def _jsonable(value: Any) -> Any:
@@ -168,26 +211,50 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
-def to_response(dataset: str, answer, data_range: str, seconds: float) -> AskResponse:
-    parts = [PartOut(question=p.question, role=p.role, purpose=p.purpose, source=p.source,
-                     query=p.query.model_dump(mode="json", exclude_defaults=True) if p.query else None,
-                     assumptions=p.assumptions, sql=p.sql, columns=p.result.columns,
-                     rows=[[_jsonable(v) for v in row] for row in p.result.rows[:MAX_ROWS_RETURNED]],
-                     total_rows=len(p.result.rows), truncated=len(p.result.rows) > MAX_ROWS_RETURNED)
-             for p in answer.parts]
+def _part(p, layer) -> PartOut:
+    result = p.shown or p.result
+    rows, _ = ranked_rows(result, p.query)                  # the order the answer lists them in
+    kept = QueryResult(columns=result.columns, rows=rows[:MAX_ROWS_RETURNED])
+    headers = describe_columns(result, p.query, layer)      # from every row, so a cut never changes a format
+    return PartOut(question=p.question, role=p.role, purpose=p.purpose, source=p.source,
+                   query=p.query.model_dump(mode="json", exclude_defaults=True) if p.query else None,
+                   assumptions=p.assumptions, sql=p.sql if p.query else pretty_sql(p.sql), explain=explain(p.query, layer) if p.query else [],
+                   columns=result.columns, headers=headers, cells=format_cells(kept, headers, p.query),
+                   rows=[[_jsonable(v) for v in row] for row in kept.rows],
+                   total_rows=len(rows), truncated=len(rows) > MAX_ROWS_RETURNED)
+
+
+def to_response(dataset: str, answer, assistant, seconds: float) -> AskResponse:
+    parts = [_part(p, assistant.layer) for p in answer.parts]
     a = answer.analysis
     analysis = AnalysisOut(ran=a.ran, suggested=a.suggested, triggers=a.triggers, reason=a.reason,
                            follow_ups=a.follow_ups, skipped=a.skipped, summary=a.describe())
     return AskResponse(dataset=dataset, question=answer.question, understood_as=answer.understood_as,
                        route=answer.route, status=answer.status, answer=answer.text,
                        suggestion=answer.suggestion, analysis=analysis, parts=parts,
-                       data_range=data_range, seconds=round(seconds, 2))
+                       data_range=assistant.data_range, seconds=round(seconds, 2))
+
+
+class Page(StaticFiles):
+    """The web page's files, from the first folder that has them.
+    no-cache = the browser checks for a newer file each time (cheap, local)."""
+
+    def __init__(self, folders: list[Path]):
+        super().__init__(directory=folders[0], html=True)
+        self.all_directories = folders
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 # ---- the app ------------------------------------------------------------------------------------
 
-def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[str] | None = None) -> FastAPI:
-    """sources: None = the datasets on disk with real models. extra_origins: more browser origins to allow."""
+def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[str] | None = None,
+               uploads: Uploads | None = None) -> FastAPI:
+    """sources: None = the datasets on disk with real models. extra_origins: more browser origins to allow.
+    uploads: where people's own datasets live (sources given without uploads = no upload flow)."""
     if sources is None:
         from dotenv import load_dotenv
 
@@ -195,25 +262,34 @@ def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[s
 
         load_dotenv(ROOT / ".env")
         sources = default_sources()
+        uploads = uploads or default_uploads()
     datasets = {s.name: s for s in sources}
+    own: set[str] = set()                                    # names of uploaded datasets
+    for found in uploads.approved() if uploads else []:
+        own.add(found[0])
+        datasets[found[0]] = source_on_disk(*found)
 
     app = FastAPI(title="pharma-semantic-sql", version="0.1.0",
                   description="Governed text-to-SQL for pharma commercial data. Local only: no authentication yet.")
-    origin_regex = f"^({LOVABLE_ORIGINS}|{LOCAL_ORIGINS})$"
+    origin_regex = f"^{LOCAL_ORIGINS}$"
     app.add_middleware(CORSMiddleware, allow_origin_regex=origin_regex, allow_origins=extra_origins or [],
                        allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
     allowed = re.compile(origin_regex)
 
     @app.middleware("http")
-    async def private_network_access(request: Request, call_next):
-        """Chrome's preflight before a public site (Lovable) calls localhost; only for allowed origins."""
+    async def own_pages_only(request: Request, call_next):
+        """Refuse other sites' requests outright (CORS only hides the reply; the request would still run),
+        and answer Chrome's private-network preflight for an origin added with --allow-origin."""
+        origin = request.headers.get("origin")
+        if origin is not None and not allowed.match(origin) and origin not in (extra_origins or []):
+            return JSONResponse({"detail": "This page may not use the API."}, 403)
         response = await call_next(request)
-        origin = request.headers.get("origin", "")
-        if request.headers.get("access-control-request-private-network") == "true" and \
-                (allowed.match(origin) or origin in (extra_origins or [])):
+        if request.headers.get("access-control-request-private-network") == "true":
             response.headers["Access-Control-Allow-Private-Network"] = "true"
         return response
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     @app.get("/health")
     def health() -> dict:
@@ -224,9 +300,10 @@ def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[s
         from pharmasql.semantic import load_layer
 
         out = []
-        for s in datasets.values():
-            description = s.assistant().layer.description if s.loaded else load_layer(s.layer_path).description
-            out.append(DatasetOut(name=s.name, description=" ".join(description.split()), loaded=s.loaded))
+        for s in list(datasets.values()):
+            layer = s.assistant().layer if s.loaded else load_layer(s.layer_path)
+            out.append(DatasetOut(name=s.name, description=" ".join(layer.description.split()), loaded=s.loaded,
+                                  uploaded=s.name in own, examples=example_questions(layer)))
         return out
 
     @app.post("/ask", response_model=AskResponse)
@@ -241,6 +318,58 @@ def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[s
         except Exception:  # noqa: BLE001 - full details in the server log only
             log.exception("ask failed (dataset=%s)", req.dataset)
             raise HTTPException(500, "The assistant hit an internal error; see the server log.") from None
-        return to_response(req.dataset, answer, assistant.data_range, time.perf_counter() - started)
+        return to_response(req.dataset, answer, assistant, time.perf_counter() - started)
 
+    if uploads is not None:
+        def find(name: str):
+            up = uploads.get(name)
+            if up is None:
+                raise HTTPException(404, f"There is no uploaded dataset called '{name}'.")
+            return up
+
+        @app.post("/uploads", response_model=UploadOut, status_code=201)
+        def upload(files: list[UploadFile] = File(), name: str = Form("", max_length=80)) -> UploadOut:
+            if sum(f.size or 0 for f in files) > MAX_BYTES:      # before reading them into memory
+                raise HTTPException(413, f"These files are over {MAX_BYTES // 1024 // 1024} MB together.")
+            try:
+                return uploads.create(name, [(f.filename or "file", f.file.read()) for f in files], set(datasets)).out()
+            except UploadError as e:
+                raise HTTPException(400, str(e)) from None
+
+        @app.get("/uploads/{name}", response_model=UploadOut)
+        def upload_state(name: str) -> UploadOut:
+            return find(name).out()
+
+        @app.post("/uploads/{name}/draft", response_model=UploadOut, status_code=202)
+        def draft(name: str, req: DraftRequest) -> UploadOut:
+            up = find(name)
+            try:
+                uploads.start_draft(up, req.notes, req.answers)
+            except UploadError as e:
+                raise HTTPException(409, str(e)) from None
+            return up.out()
+
+        @app.post("/uploads/{name}/approve", response_model=UploadOut)
+        def approve(name: str, req: ApproveRequest) -> UploadOut:
+            up = find(name)
+            try:
+                assistant = uploads.approve(up, req.metrics, req.layer_yaml)
+            except UploadError as e:
+                raise HTTPException(400, str(e)) from None
+            except Exception:  # noqa: BLE001 - full details in the server log only
+                log.exception("approve failed (%s)", name)
+                raise HTTPException(500, "Saving the definitions hit an internal error; see the server log.") from None
+            source = source_on_disk(name, up.folder / "files", up.folder / "layer.yaml")
+            source._assistant = assistant                        # already loaded: the first question is quick
+            own.add(name)
+            datasets[name] = source
+            return up.out()
+
+    from pharmasql.config import ROOT as PROJECT
+
+    # web/dist is the React app (cd web && npm run build). Pages not rebuilt there yet, and the landing page
+    # when it hasn't been built, come from frontend/.
+    folders = [f for f in (PROJECT / "web" / "dist", PROJECT / "frontend") if f.is_dir()]
+    if folders:
+        app.mount("/", Page(folders))                       # last: the routes above win
     return app

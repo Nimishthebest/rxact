@@ -1,5 +1,5 @@
 """The HTTP API with stand-in assistants (no API calls): response shape, JSON-safe rows, errors that
-reveal nothing, datasets loaded once, and CORS that admits Lovable and localhost only."""
+reveal nothing, datasets loaded once, and no access for other websites."""
 
 import datetime as dt
 import threading
@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
-from pharmasql.api import MAX_ROWS_RETURNED, DatasetSource, create_app, discover_datasets
+from pharmasql.api import MAX_ROWS_RETURNED, DatasetSource, Page, create_app, discover_datasets
 from pharmasql.assistant import Analysis, Answer, Assistant, PartResult
 from pharmasql.evals import QueryResult
 from pharmasql.llm import Interpretation
@@ -85,6 +85,7 @@ def test_ask_returns_answer_parts_and_json_safe_rows():
     p = body["parts"][0]
     assert p["rows"] == [["2026-06-26", 12.5], ["2026-06-19", 7]]
     assert p["columns"] == ["week", "trx"] and p["query"] == {"metrics": ["trx"]}
+    assert p["cells"] == [["26 Jun 2026", "12.5"], ["19 Jun 2026", "7"]] and p["headers"][1]["label"] == "TRx"
     assert p["total_rows"] == 2 and p["truncated"] is False and p["source"] == "semantic"
     assert body["data_range"].startswith("rx_weekly") and body["seconds"] >= 0
 
@@ -154,17 +155,15 @@ PREFLIGHT = {"access-control-request-method": "POST", "access-control-request-he
 
 
 @pytest.mark.parametrize("origin, allowed", [
-    ("https://id-preview--1234abcd.lovable.app", True),
-    ("https://1234abcd.lovableproject.com", True),
-    ("https://my-app.lovable.app", True),
     ("http://localhost:5173", True),
     ("http://127.0.0.1:8080", True),
+    ("https://my-ui.example", True),                 # added with --allow-origin
     ("https://evil.example", False),
-    ("https://lovable.app.evil.example", False),
-    ("http://my-app.lovable.app", False),            # plain http from a public site
+    ("https://localhost.evil.example", False),
 ])
-def test_cors_admits_lovable_and_localhost_only(origin, allowed):
-    res = client_for(FakeAssistant()).options("/ask", headers={"origin": origin, **PREFLIGHT})
+def test_only_this_machine_and_added_origins_may_call(origin, allowed):
+    app = create_app([DatasetSource("diabetes", DIABETES_LAYER, FakeAssistant)], extra_origins=["https://my-ui.example"])
+    res = TestClient(app).options("/ask", headers={"origin": origin, **PREFLIGHT})
     assert (res.headers.get("access-control-allow-origin") == origin) is allowed
     assert (res.headers.get("access-control-allow-private-network") == "true") is allowed
 
@@ -194,3 +193,20 @@ def test_real_assistant_through_the_api(diabetes):
     assert body["route"] == "semantic" and body["answer"] == "West led."
     p = body["parts"][0]
     assert p["columns"] == ["region", "trx"] and len(p["rows"]) == 5 and "GROUP BY" in p["sql"].upper()
+
+
+def test_the_built_page_wins_and_old_pages_still_open(tmp_path):
+    from fastapi import FastAPI
+
+    built, old = tmp_path / "dist", tmp_path / "frontend"
+    for folder, files in ((built, {"index.html": "new"}), (old, {"index.html": "old", "setup.html": "definitions"})):
+        folder.mkdir()
+        for name, text in files.items():
+            (folder / name).write_text(text)
+    app = FastAPI()
+    app.mount("/", Page([built, old]))
+    client = TestClient(app)
+    assert client.get("/").text == "new"
+    assert client.get("/setup.html").text == "definitions"
+    assert client.get("/setup.html").headers["cache-control"] == "no-cache"
+    assert client.get("/missing.html").status_code == 404

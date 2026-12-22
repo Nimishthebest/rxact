@@ -147,12 +147,16 @@ class Plan(BaseModel):
 
 # ---- prompt -----------------------------------------------------------------------------------
 
+GRAIN_WORDS = {"day": "daily", "week": "weekly", "month": "monthly", "quarter": "quarterly",
+               "year": "yearly"}
+
+
 def describe_data_range(con: duckdb.DuckDBPyConnection, layer: SemanticLayer) -> str:
     parts = []
     for t in layer.tables:
         if t.kind == "fact" and t.time_column:
             lo, hi = con.execute(f'SELECT MIN("{t.time_column}"), MAX("{t.time_column}") FROM "{t.name}"').fetchone()
-            parts.append(f"{t.name} {lo} to {hi} ({t.time_grain or 'day'}ly)")
+            parts.append(f"{t.name} {lo} to {hi} ({GRAIN_WORDS[t.time_grain or 'day']})")
     return "; ".join(parts) or "an unknown period"
 
 

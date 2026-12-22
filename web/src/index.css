@@ -1,0 +1,163 @@
+@import "tailwindcss";
+
+/* Colours, type and radii come from the design system (tokens.json). Colour names are shadcn/ui's. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("/fonts/schibsted-grotesk.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #23101b;
+  --card: #ffffff;
+  --card-foreground: #23101b;
+  --popover: #ffffff;
+  --popover-foreground: #23101b;
+  --muted: #f8f2f5;
+  --muted-foreground: #6d5162;
+  --accent: #f5e6ec;
+  --accent-foreground: #521033;
+  --primary: #8a1246;
+  --primary-foreground: #ffffff;
+  --border: #ecdfe5;
+  --input: #9a7c8c;
+  --ring: #8a1246;
+  --sidebar: #fbf7f9;
+  --berry: #8a1246;
+  --coral: #ff8a73;
+  --coral-foreground: #3a0a20;
+  --coral-soft: #fff0ec;
+  --approved: #0b6352;
+  --approved-soft: #e4f4ef;
+  --caution: #6a4700;
+  --caution-soft: #fff1cf;
+  --destructive: #a92c0c;
+  --destructive-soft: #fdeae4;
+  --chart-1: #8a1246;
+  --chart-2: #97788a;
+  --shadow-raised-value: 0 1px 2px rgba(82,16,51,0.06), 0 12px 32px -16px rgba(82,16,51,0.22);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #160d12;
+  --foreground: #f7eaf0;
+  --card: #1f141a;
+  --card-foreground: #f7eaf0;
+  --popover: #291a22;
+  --popover-foreground: #f7eaf0;
+  --muted: #291b23;
+  --muted-foreground: #c3a3b3;
+  --accent: #3a2430;
+  --accent-foreground: #ffd9e4;
+  --primary: #ff9c88;
+  --primary-foreground: #3a0a20;
+  --border: #3b2832;
+  --input: #8d6e7e;
+  --ring: #ff9c88;
+  --sidebar: #1a1015;
+  --berry: #c4487f;
+  --coral: #ff8a73;
+  --coral-foreground: #3a0a20;
+  --coral-soft: #3a1e1c;
+  --approved: #7fdcc3;
+  --approved-soft: #12312a;
+  --caution: #ffdb8f;
+  --caution-soft: #3a2b0c;
+  --destructive: #ffab94;
+  --destructive-soft: #43190f;
+  --chart-1: #ff8a73;
+  --chart-2: #9c7d8d;
+  --shadow-raised-value: 0 1px 2px rgba(0,0,0,0.4), 0 16px 40px -16px rgba(0,0,0,0.7);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-berry: var(--berry);
+  --color-coral: var(--coral);
+  --color-coral-foreground: var(--coral-foreground);
+  --color-coral-soft: var(--coral-soft);
+  --color-approved: var(--approved);
+  --color-approved-soft: var(--approved-soft);
+  --color-caution: var(--caution);
+  --color-caution-soft: var(--caution-soft);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --font-sans: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --shadow-raised: var(--shadow-raised-value);
+}
+
+@utility type-display {
+  font-family: var(--font-sans); font-size: 68px; line-height: 1; font-weight: 650; letter-spacing: -0.035em;
+}
+@utility type-title {
+  font-family: var(--font-sans); font-size: 40px; line-height: 1.08; font-weight: 650; letter-spacing: -0.025em;
+}
+@utility type-heading {
+  font-family: var(--font-sans); font-size: 26px; line-height: 1.2; font-weight: 650; letter-spacing: -0.015em;
+}
+@utility type-subheading {
+  font-family: var(--font-sans); font-size: 18px; line-height: 1.35; font-weight: 650; letter-spacing: -0.005em;
+}
+@utility type-lead {
+  font-family: var(--font-sans); font-size: 19px; line-height: 1.5; font-weight: 400; letter-spacing: 0;
+}
+@utility type-body {
+  font-family: var(--font-sans); font-size: 16px; line-height: 1.55; font-weight: 400; letter-spacing: 0;
+}
+@utility type-ui {
+  font-family: var(--font-sans); font-size: 14px; line-height: 1.4; font-weight: 500; letter-spacing: 0;
+}
+@utility type-small {
+  font-family: var(--font-sans); font-size: 13px; line-height: 1.45; font-weight: 400; letter-spacing: 0;
+}
+@utility type-figure {
+  font-family: var(--font-sans); font-size: 44px; line-height: 1; font-weight: 650; letter-spacing: -0.03em;
+}
+@utility type-sql {
+  font-family: var(--font-mono); font-size: 13px; line-height: 1.6; font-weight: 400; letter-spacing: 0;
+}
+
+@layer base {
+  * { border-color: var(--border); }
+  html { scroll-behavior: smooth; }
+  body { background: var(--background); color: var(--foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+  b { font-weight: 650; }
+  button:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+}
+
+/* The small capsule that turns while something is loading. */
+.loading-pill { display: inline-block; width: 26px; height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--berry) 50%, var(--coral) 50%); animation: turn 1.6s cubic-bezier(.6, 0, .3, 1) infinite; }
+@keyframes turn { to { transform: rotate(180deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

@@ -69,6 +69,7 @@ class PartResult(BaseModel):
     assumptions: list[str] = []                     # fallback: choices the SQL writer made
     sql: str
     result: QueryResult
+    shown: QueryResult | None = None                # result + per-week columns, when the answer was written from them
 
 
 class Analysis(BaseModel):
@@ -254,7 +255,8 @@ class Assistant:
         sections = []
         for p in parts:
             weeks = self._weeks_by_period(p.query, p.result) if p.query else None
-            sections.append(Section(p.question, p.query, self.add_per_week(p.query, p.result, weeks),
+            p.shown = self.add_per_week(p.query, p.result, weeks)
+            sections.append(Section(p.question, p.query, p.shown,
                                     self._week_labels(p.query, weeks) if weeks else None, p.assumptions,
                                     role=p.role, purpose=p.purpose))
         text = write_answer(state["question"], sections, self.layer, self.data_range, self.answer_model)

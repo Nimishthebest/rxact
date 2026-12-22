@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Only this server's own files may load or be called: no trackers, no CDNs, no inline scripts. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Chat | Pharma Semantic SQL</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="chat.css">
+</head>
+<body>
+<aside class="rail">
+  <a class="brand" href="/"><img src="icon.svg" alt="" width="34" height="34">Pharma Semantic SQL</a>
+  <nav aria-labelledby="data-label">
+    <h2 id="data-label">Data</h2>
+    <ul id="datasets"></ul>
+    <a class="add" href="/#upload">Add your data</a>
+  </nav>
+  <nav id="asked-nav" aria-labelledby="asked-label" hidden>
+    <h2 id="asked-label">In this chat</h2>
+    <ol id="asked"></ol>
+  </nav>
+  <button id="new-chat" type="button" hidden>New chat</button>
+</aside>
+<main>
+  <div id="log" class="log" tabindex="-1">
+    <noscript>This page needs JavaScript.</noscript>
+  </div>
+  <form id="composer" class="composer">
+    <div class="entry">
+      <label class="sr" for="question">Your question</label>
+      <textarea id="question" rows="1" maxlength="1000" placeholder="Ask about this data" autocomplete="off"></textarea>
+      <button id="send" type="submit">Ask</button>
+    </div>
+    <label class="mode" for="analyst"><input id="analyst" type="checkbox">
+      <span><b>Analyst mode</b> adds up to two supporting views. A little slower.</span></label>
+  </form>
+</main>
+<p id="status" class="sr" role="status"></p>
+<script type="module" src="chat.js"></script>
+</body>
+</html>

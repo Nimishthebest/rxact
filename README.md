@@ -21,7 +21,8 @@ python scripts/ask.py                                  # interactive chat: "What
 python scripts/run_eval.py --system assistant --golden evals/golden/diabetes_followups.yaml   # chat follow-ups
 python scripts/ask.py --dataset immunology "Dermavio market share by region in Q2 2026?"
 python scripts/draft_layer.py --dataset immunology --compare semantic_layers/immunology.yaml   # copilot draft for review
-python scripts/serve.py                                # API on 127.0.0.1:8000 (try it at /docs); local only, no auth yet
+cd web && npm install && npm run build && cd ..        # build the web page (Node.js 22+), once and after changes to web/
+python scripts/serve.py                                # web page: open http://127.0.0.1:8000 (API docs at /docs); local only, no auth yet
 mlflow ui                                              # compare runs in the "pharma-semantic-sql" experiment
 ```
 
@@ -45,7 +46,8 @@ src/pharmasql/            the application
                           person; code checks the draft against the data and sends problems back
   guardrails.py           hardens DuckDB: no file / network / ATTACH / COPY access, locked against SQL
   assistant.py            LangGraph pipeline: rewrite -> plan -> run -> [analyst -> follow_up] -> answer, or a fixed reply
-  api.py                  FastAPI: /health, /datasets, /ask (the browser sends the chat's earlier turns); CORS for Lovable + localhost only
+  api.py                  FastAPI: the web page at /, /health, /datasets, /ask (the browser sends the chat's earlier turns)
+  display.py              what the page shows: column labels, cells formatted as in the answer, how a question was read
   semantic/issues.py      typed compiler problems (no_join_path, unknown_value) the router decides from
   compiler/compile.py     SemanticQuery + SemanticLayer -> SQL (joins, metric filters, multi-fact)
   compiler/windows.py     time windows: fixed dates, last N, YTD/QTD/MTD, previous period / last year
@@ -55,11 +57,14 @@ src/pharmasql/            the application
   evals/judge.py          answer judge: grades answer text against golden key_facts, one verdict per fact
   evals/layer_compare.py  draft vs reviewed layer by meaning: same metric totals, same row groupings (names ignored)
   config.py               config/models.yaml job -> LangChain chat model
+web/                      the web page, being rebuilt in React, Tailwind and shadcn/ui: landing page and upload so far
+                          (`cd web && npm install && npm run build`; `npm run dev` while editing, with serve.py running)
+frontend/                 pages not rebuilt yet (definitions, chat), and the fallback when web/ isn't built: plain HTML, CSS and JavaScript, no build step (edit a file, refresh the page)
 scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py
   run_eval.py             python scripts/run_eval.py --system baseline|semantic|full|assistant|gold [--model JOB|ID] [--only S01,H05]
   ask.py                  python scripts/ask.py "question" [--show-sql] [--dataset NAME]   (or no question: interactive)
-  serve.py                python scripts/serve.py [--port 8000]   runs the API on 127.0.0.1 only
+  serve.py                python scripts/serve.py [--port 8000]   runs the web page and API on 127.0.0.1 only
   draft_layer.py          python scripts/draft_layer.py --dataset NAME [--context ...] [--compare LAYER]
                           -> semantic_layers/drafts/NAME.yaml (never used until a person saves it as NAME.yaml)
   synthdata/              market simulator + one exporter per dataset style
