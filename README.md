@@ -58,7 +58,8 @@ src/pharmasql/            the application
   evals/layer_compare.py  draft vs reviewed layer by meaning: same metric totals, same row groupings (names ignored)
   config.py               config/models.yaml job -> LangChain chat model
 web/                      the web page in React, Tailwind and shadcn/ui: landing page and upload, definitions, chat
-                          (`cd web && npm install && npm run build`; `npm run dev` while editing, with serve.py running)
+                          (`cd web && npm install && npm run build`; `npm run dev` while editing, with serve.py running;
+                          `npm test` checks which charts a result may be shown as)
 frontend/                 the earlier pages, used only when web/ isn't built: plain HTML, CSS and JavaScript, no build step (edit a file, refresh the page)
 scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py

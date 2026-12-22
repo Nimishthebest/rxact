@@ -1,7 +1,10 @@
-import { useState } from "react";
-import { LineChart, seriesOf } from "@/components/chat/line-chart";
+import { useMemo, useState } from "react";
+import { ChartBar, ChartColumnStacked, ChartLine, ChartPie, Table2 } from "lucide-react";
+import { Donut, GroupedBars } from "@/components/chat/group-charts";
+import { TimeChart } from "@/components/chat/time-chart";
 import { Button } from "@/components/ui/button";
 import type { Part } from "@/lib/api";
+import { viewsOf } from "@/lib/charts";
 import { cn } from "@/lib/utils";
 
 const FIRST_ROWS = 10;        // rows shown before "Show all"
@@ -18,19 +21,35 @@ export function CopyButton({ text, children }: { text: string; children: string 
   return <Button variant="ghost" onClick={copy}>{said || children}</Button>;
 }
 
+const VIEWS = {
+  line: { label: "Line", Icon: ChartLine }, stacked: { label: "Stacked", Icon: ChartColumnStacked }, grouped: { label: "Bars", Icon: ChartBar },
+  donut: { label: "Donut", Icon: ChartPie }, table: { label: "Table", Icon: Table2 },
+};
+
 /** Numbers appear exactly as the server formatted them; raw values only set bar lengths and chart heights. */
 export function Result({ part }: { part: Part }) {
-  const series = seriesOf(part);
-  const [asTable, setAsTable] = useState(false);
+  const views = useMemo(() => viewsOf(part), [part]);
+  const [picked, setPicked] = useState(0);
   const [all, setAll] = useState(false);
-  const chart = series && !asTable;
-  const rest = part.cells.length - FIRST_ROWS;
+  const view = views[picked] ?? views[0], view0 = views[0].kind, rest = part.cells.length - FIRST_ROWS;
   return (
     <>
-      {chart ? <LineChart series={series} /> : <Table part={part} rows={all ? part.cells.length : FIRST_ROWS} />}
+      {views.length > 1 && (
+        <div role="group" aria-label="Show as" className="flex w-fit flex-wrap rounded-md bg-muted p-1">
+          {views.map(({ kind }, i) => {
+            const { label, Icon } = VIEWS[kind === "table" && view0 === "table" ? "grouped" : kind];      // first choice: that table has bars in it
+            return <button key={kind} type="button" aria-pressed={view.kind === kind} onClick={() => setPicked(i)}
+              className={cn("type-ui flex min-h-8 items-center gap-2 rounded-sm px-3 text-muted-foreground", view.kind === kind && "bg-background font-semibold text-foreground shadow-sm")}>
+              <Icon className="size-4" aria-hidden="true" />{label}</button>;
+          })}
+        </div>
+      )}
+      {view.kind === "line" || view.kind === "stacked" ? <TimeChart key={view.kind} data={view.data} stacked={view.kind === "stacked"} />
+        : view.kind === "grouped" ? <GroupedBars data={view.data} />
+        : view.kind === "donut" ? <Donut data={view.data} />
+        : <Table part={part} rows={all ? part.cells.length : FIRST_ROWS} />}
       <div className="-ml-4 flex flex-wrap">
-        {series && <Button variant="ghost" onClick={() => setAsTable(!asTable)}>{asTable ? "Show as chart" : "Show as table"}</Button>}
-        {!chart && !all && rest > 0 && <Button variant="ghost" onClick={() => setAll(true)}>
+        {view.kind === "table" && !all && rest > 0 && <Button variant="ghost" onClick={() => setAll(true)}>
           {part.truncated ? `Show the first ${part.cells.length} of ${part.total_rows.toLocaleString("en-US")} rows` : `Show all ${part.cells.length} rows`}</Button>}
         <CopyButton text={[part.headers.map((h) => h.label), ...part.cells].map((r) => r.join("\t")).join("\n")}>Copy table</CopyButton>
       </div>
