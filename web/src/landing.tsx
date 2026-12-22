@@ -54,11 +54,11 @@ export function Landing() {
         <section className="bg-coral text-coral-foreground">
           <div className={cn(WRAP, "relative z-2 py-20 md:py-32")}>
             <div className="grid items-end gap-x-16 gap-y-5 md:grid-cols-[3fr_2fr]">
-              <Title className={TITLE}>{`Definitions took it from 16 right to 24, out of ${QUESTIONS}`}</Title>
-              <p className="type-body">We gave the same {QUESTIONS} questions to an AI writing SQL on its own and to this system. An answer counts only when the whole result matches one checked by hand.</p>
+              <Title className={TITLE}>{"All 24 everyday questions right.\nAI alone missed 5."}</Title>
+              <p className="type-body">We gave the same {QUESTIONS} questions to an AI writing SQL on its own and to this system, one run each. An answer counts only when the whole result matches the checked one, or when it rightly asks back.</p>
             </div>
             <Scores />
-            <p className="type-ui mt-10 font-normal">Four of the seven misses are questions no definition covers, and those answers always carry a warning. Diabetes sample data, December 2026.</p>
+            <p className="type-ui mt-10 max-w-[62em] font-normal">On harder questions the two are nearly level: the gain comes from definitions. Another 5 questions have no single number to check, and this system asked back or declined on 4 of them. Diabetes sample data, December 2026.</p>
           </div>
         </section>
 

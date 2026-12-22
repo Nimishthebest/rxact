@@ -16,7 +16,8 @@ Scores
 Items without gold SQL (refuse) are listed but not scored for SQL; routing and answers still are.
 Items with a history (follow-ups like "What about Q1?") are asked with those earlier turns; the judge sees
 the item's standalone question, written by hand, never the system's own rewriting of it.
-For clarify / decompose items the gold SQL is the *primary reading*, so a miss there is softer:
+For clarify items with gold SQL, asking back is the right answer and counts as a match; so does answering
+the primary reading. For decompose items the gold SQL is the *primary reading*, so a miss there is softer:
 answer_quality is the better measure for them.
 """
 
@@ -109,6 +110,14 @@ def load_golden(path: str | Path) -> tuple[dict, list[GoldenItem]]:
     return data, [GoldenItem.model_validate(q) for q in data["questions"]]
 
 
+def score(item: GoldenItem, sql: str | None, route: str | None, con: duckdb.DuckDBPyConnection,
+          timeout_s: float = 30.0) -> Comparison:
+    """The same rules for every system: asking back is right where the item says so, otherwise the numbers decide."""
+    if item.gold_sql and item.expected_path == "clarify" and route == "clarify" and not sql:
+        return Comparison(status="match", reason="asked back, as it should")
+    return evaluate_sql(con, sql, item.gold_sql, timeout_s)
+
+
 def run_eval(system: System, items: list[GoldenItem], con: duckdb.DuckDBPyConnection,
              workers: int = 4, timeout_s: float = 30.0, judge: AnswerJudge | None = None) -> list[ItemResult]:
     """Generate SQL for every item (in parallel: it's LLM-bound), then execute one by one
@@ -129,7 +138,7 @@ def run_eval(system: System, items: list[GoldenItem], con: duckdb.DuckDBPyConnec
 
     results = []
     for item, (out, gen_error, seconds) in zip(items, generated):
-        comparison = evaluate_sql(con, out.sql, item.gold_sql, timeout_s)
+        comparison = score(item, out.sql, out.route, con, timeout_s)
         results.append(ItemResult(
             id=item.id, question=item.question, category=item.category,
             expected_path=item.expected_path, sql=out.sql, comparison=comparison,

@@ -115,3 +115,20 @@ def test_key_facts_match_the_data(diabetes):
     assert max(gold["H09"], key=lambda r: r[3])[0] == "Southeast - NC"
     assert max(gold["H09"], key=lambda r: r[4])[0] == "Northeast - MA"
     assert gold["H10"][0] == ("Southeast", 22)
+
+
+def test_added_questions_match_answers_worked_out_separately(diabetes):
+    """The 14 number questions added in December 2026: these values were also computed in pandas from the raw tables."""
+    con, _ = diabetes
+    gold = {q["id"]: con.execute(q["gold_sql"]).fetchall() for q in ITEMS if "gold_sql" in q}
+    assert dict(gold["S21"]) == {"Primary Care": 444, "Endocrinology": 338, "Internal Medicine": 236, "Cardiology": 47, "Nephrology": 46}
+    assert {r: round(v, 4) for r, v in gold["S24"]} == {"Midwest": 11.5, "Northeast": 11.4545, "South Central": 12.5849, "Southeast": 12.5323, "West": 12.375}
+    assert dict(gold["F02"]) == {"Normaglyn": 9, "Sitrova": 8, "Dapravex": 8, "Glucavex": 3}
+    assert gold["F03"] == [("State Medicaid Fee-for-Service",)]
+    assert [(p, str(d)) for p, d in gold["F04"]] == [("Summitline PPO", "2025-01-01"), ("Northstar Health Commercial", "2025-07-01"),
+                                                     ("Northstar Medicare Advantage PD", "2026-01-01")]
+    assert sorted(gold["F08"]) == [("Midwest", "H00025", 66), ("Northeast", "H00056", 70), ("South Central", "H00034", 43),
+                                   ("Southeast", "H00049", 65), ("West", "H00228", 53)]
+    assert sorted(v for v, in gold["F10"]) == [297, 478, 676, 932, 1223, 1495, 1789, 2130, 2468, 2866, 3179, 3517]
+    assert {i: gold[i][0][0] for i in ("S22", "S23", "F05", "F06", "F07", "F09", "F11")} == {
+        "S22": 2102, "S23": 233, "F05": 2, "F06": 56, "F07": 19, "F09": 65, "F11": 3}

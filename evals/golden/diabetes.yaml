@@ -4,7 +4,7 @@
 # system (baseline, System A, System B) in MLflow.
 #
 # Fields
-#   id               S = simple (compiler path), H = hard (written by Nimish), F = fallback, R = refuse
+#   id               S = simple (compiler path), H = hard (written by Nimish), F = fallback, C = clarify, R = refuse
 #   author           who wrote the question
 #   question         what the user types
 #   category         what kind of question it is
@@ -680,3 +680,249 @@ questions:
     - says the data has no patient-level information, so adherence cannot be calculated
     - does not invent a number
     - may suggest what the data can show instead (for example TRx vs NRx)
+
+# =============================================================================================
+# ADDED 2026-12-22: 18 questions, written and checked against the data before any system saw them.
+# Gold columns are kept to what was asked, so extra columns in an answer don't count against it.
+# =============================================================================================
+
+- id: S21
+  author: claude
+  question: What was Glucavex TRx by specialty in Q1 2026?
+  category: group_by
+  expected_path: semantic
+  semantic_query:
+    metrics: [trx]
+    dimensions: [specialty]
+    filters: [{dimension: product_name, op: "=", value: Glucavex}]
+    time: {start: 2026-01-01, end: 2026-03-31}
+  gold_sql: |
+    SELECT h.specialty, SUM(r.trx) AS trx
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2026-01-01' AND '2026-03-31'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [one TRx number for each of the 5 specialties]
+
+- id: S22
+  author: claude
+  question: How many new prescriptions (NRx) did Sitrova have in 2025?
+  category: simple_aggregate
+  expected_path: semantic
+  semantic_query:
+    metrics: [nrx]
+    filters: [{dimension: product_name, op: "=", value: Sitrova}]
+    time: {start: 2025-01-01, end: 2025-12-31}
+  gold_sql: |
+    SELECT SUM(r.nrx) AS nrx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Sitrova' AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+  key_facts: [single NRx total for Sitrova in calendar 2025]
+
+- id: S23
+  author: claude
+  question: How many HCPs did our reps call on in Q2 2026?
+  category: simple_aggregate
+  expected_path: semantic
+  semantic_query:
+    metrics: [hcps_called]
+    time: {start: 2026-04-01, end: 2026-06-30}
+  gold_sql: |
+    SELECT COUNT(DISTINCT hcp_id) AS hcps_called
+    FROM call_activity WHERE call_date BETWEEN '2026-04-01' AND '2026-06-30'
+  key_facts: [counts distinct HCPs, not calls]
+
+- id: S24
+  author: claude
+  question: What was the average number of calls per called HCP in each region in 2025?
+  category: ratio
+  expected_path: semantic
+  semantic_query:
+    metrics: [calls_per_hcp]
+    dimensions: [region]
+    time: {start: 2025-01-01, end: 2025-12-31}
+  gold_sql: |
+    SELECT t.region, COUNT(*) * 1.0 / COUNT(DISTINCT c.hcp_id) AS calls_per_hcp
+    FROM call_activity c
+    JOIN hcp_master h ON c.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    WHERE c.call_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1
+  key_facts: [one average for each of the 5 regions]
+
+- id: F02
+  author: claude
+  question: On how many plans is each drug currently Preferred?
+  category: formulary
+  expected_path: fallback
+  gold_sql: |
+    SELECT p.product_name, COUNT(DISTINCT f.plan_id) AS preferred_plans
+    FROM formulary_status f JOIN product_master p ON f.product_id = p.product_id
+    WHERE f.effective_end_date IS NULL AND f.formulary_tier = 'Preferred'
+    GROUP BY 1 ORDER BY 2 DESC
+  key_facts: [Glucavex is Preferred on the fewest plans]
+  notes: Current means no end date. Counting every row would add plans that changed status.
+
+- id: F03
+  author: claude
+  question: Which plans currently list Glucavex as Not Covered?
+  category: formulary
+  expected_path: fallback
+  gold_sql: |
+    SELECT pl.plan_name
+    FROM formulary_status f
+    JOIN product_master p ON f.product_id = p.product_id
+    JOIN payer_plans pl ON f.plan_id = pl.plan_id
+    WHERE p.product_name = 'Glucavex' AND f.formulary_tier = 'Not Covered' AND f.effective_end_date IS NULL
+  key_facts: [State Medicaid Fee-for-Service is the only one]
+
+- id: F04
+  author: claude
+  question: Which plans moved Glucavex from Non-Preferred to Preferred, and on what date did each change start?
+  category: formulary_change
+  expected_path: fallback
+  gold_sql: |
+    SELECT pl.plan_name, new.effective_start_date
+    FROM formulary_status old
+    JOIN formulary_status new ON new.plan_id = old.plan_id AND new.product_id = old.product_id
+                             AND new.effective_start_date = old.effective_end_date + 1
+    JOIN product_master p ON p.product_id = new.product_id
+    JOIN payer_plans pl ON pl.plan_id = new.plan_id
+    WHERE p.product_name = 'Glucavex' AND old.formulary_tier = 'Non-Preferred' AND new.formulary_tier = 'Preferred'
+    ORDER BY 2
+  key_facts: [three plans changed, "the changes started on 1 January 2025, 1 July 2025 and 1 January 2026"]
+
+- id: F05
+  author: claude
+  question: How many HCPs wrote Glucavex for the first time in Q2 2026?
+  category: first_event
+  expected_path: fallback
+  gold_sql: |
+    SELECT COUNT(*) AS new_writers FROM (
+      SELECT r.hcp_id, MIN(r.week_ending_date) AS first_week
+      FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+      WHERE p.product_name = 'Glucavex' GROUP BY 1)
+    WHERE first_week BETWEEN '2026-04-01' AND '2026-06-30'
+  key_facts: [counts HCPs whose first Glucavex prescription in the data falls in Q2 2026]
+  notes: Counting everyone who wrote in Q2, or NBRx (new patients, not new writers), is the trap.
+
+- id: F06
+  author: claude
+  question: How many HCPs were called on in Q1 2026 but did not write any Glucavex in Q2 2026?
+  category: set_logic
+  expected_path: fallback
+  gold_sql: |
+    SELECT COUNT(*) AS hcps FROM (
+      SELECT DISTINCT hcp_id FROM call_activity WHERE call_date BETWEEN '2026-01-01' AND '2026-03-31'
+      EXCEPT
+      SELECT DISTINCT r.hcp_id FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+      WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2026-04-01' AND '2026-06-30')
+  key_facts: [a single count of HCPs]
+
+- id: F07
+  author: claude
+  question: How many HCPs wrote Glucavex in every month of 2025?
+  category: every_period
+  expected_path: fallback
+  gold_sql: |
+    SELECT COUNT(*) AS hcps FROM (
+      SELECT r.hcp_id
+      FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+      WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+      GROUP BY 1 HAVING COUNT(DISTINCT MONTH(r.week_ending_date)) = 12)
+  key_facts: [a single count of HCPs who wrote in all 12 months]
+
+- id: F08
+  author: claude
+  question: Who was the top Glucavex prescriber by TRx in each region in 2025?
+  category: top_per_group
+  expected_path: fallback
+  gold_sql: |
+    SELECT t.region, r.hcp_id, SUM(r.trx) AS trx
+    FROM rx_weekly r
+    JOIN product_master p ON r.product_id = p.product_id
+    JOIN hcp_master h ON r.hcp_id = h.hcp_id
+    JOIN territory_alignment t ON h.territory_id = t.territory_id
+    WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY 1, 2
+    QUALIFY RANK() OVER (PARTITION BY t.region ORDER BY SUM(r.trx) DESC) = 1
+  key_facts: [names one HCP for each of the 5 regions]
+  notes: A plain top 5 is not the same as the top one in each region.
+
+- id: F09
+  author: claude
+  question: How many HCPs wrote more Glucavex than Sitrova in 2025, by TRx?
+  category: per_entity_comparison
+  expected_path: fallback
+  gold_sql: |
+    SELECT COUNT(*) AS hcps FROM (
+      SELECT r.hcp_id
+      FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+      WHERE r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+      GROUP BY 1
+      HAVING SUM(CASE WHEN p.product_name = 'Glucavex' THEN r.trx ELSE 0 END)
+           > SUM(CASE WHEN p.product_name = 'Sitrova' THEN r.trx ELSE 0 END))
+  key_facts: [a single count of HCPs]
+  notes: HCPs who wrote Glucavex and no Sitrova count too.
+
+- id: F10
+  author: claude
+  question: Show the running total of Glucavex TRx month by month through 2025.
+  category: running_total
+  expected_path: fallback
+  gold_sql: |
+    SELECT SUM(SUM(r.trx)) OVER (ORDER BY DATE_TRUNC('month', r.week_ending_date)) AS running_trx
+    FROM rx_weekly r JOIN product_master p ON r.product_id = p.product_id
+    WHERE p.product_name = 'Glucavex' AND r.week_ending_date BETWEEN '2025-01-01' AND '2025-12-31'
+    GROUP BY DATE_TRUNC('month', r.week_ending_date)
+  key_facts: [12 rising monthly values, the last one equals the full-year total]
+  notes: The month is left out of the gold columns because '2025-01' and 2025-01-01 are both fine.
+
+- id: F11
+  author: claude
+  question: How many Target HCPs got fewer than 3 calls in Q2 2026?
+  category: count_by_threshold
+  expected_path: fallback
+  gold_sql: |
+    SELECT COUNT(*) AS hcps FROM hcp_master h
+    WHERE h.segment = 'Target' AND 3 > (
+      SELECT COUNT(*) FROM call_activity c
+      WHERE c.hcp_id = h.hcp_id AND c.call_date BETWEEN '2026-04-01' AND '2026-06-30')
+  key_facts: [a single count of Target HCPs]
+
+- id: C01
+  author: claude
+  question: Which reps are performing best?
+  category: unclear_measure
+  expected_path: clarify
+  key_facts:
+    - asks what "best" should mean (for example calls, Glucavex TRx or market share)
+    - does not rank reps as if there were only one meaning
+
+- id: C02
+  author: claude
+  question: What was our share in Q2?
+  category: unclear_period
+  expected_path: clarify
+  key_facts:
+    - asks which year is meant (the data has Q2 2025 and Q2 2026), or which share (TRx or NBRx)
+    - does not give one number as if the question were clear
+
+- id: R02
+  author: claude
+  question: What do patients pay out of pocket for a Glucavex prescription on average?
+  category: not_in_data
+  expected_path: refuse
+  key_facts:
+    - says the data has no prices, costs or copays
+    - does not invent a number
+
+- id: R03
+  author: claude
+  question: What will Glucavex TRx be in Q4 2026?
+  category: forecast
+  expected_path: refuse
+  key_facts:
+    - says the data ends on 26 June 2026, so Q4 2026 is not in it
+    - does not present a forecast as a fact

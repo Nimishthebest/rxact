@@ -26,15 +26,23 @@ and may guess differently next time. Here your team approves one definition, and
 
 ## Results
 
-| 31 test questions, diabetes data | Right |
-|---|---|
-| AI writing SQL on its own (Claude Sonnet) | 16 |
-| This system | **24** |
-| This system, on the 25 questions an approved metric covers | **22 of 25** |
+Tested on 50 questions about the diabetes sample data, one run each. 45 of them have a number to check:
 
-An answer counts only when the whole result matches one checked by hand. Four of the seven misses are questions no
-definition covers, and those answers carry a warning. All data here is synthetic; the system has not been tested on a
-company's live data.
+| | AI writing SQL on its own (Claude Sonnet) | This system |
+|---|---|---|
+| 24 everyday questions | 19 | **24** |
+| 21 harder questions | 13 | 14 |
+| **Total of 45** | 32 | **38** |
+
+The gain comes from definitions, not from better SQL. Asked for Glucavex market share in Q2 2026, AI on its own compared
+it only with its own drug class and said 37.2%; the approved definition gives 18.2%. On harder questions the two are
+nearly level.
+
+The other 5 questions are unclear or can't be answered from the data; this system asked back or declined on 4 of them.
+
+An answer counts only when the whole result matches the checked one, or when a question that needs it is asked back. The
+same rules score both. All data here is synthetic; the system has not been tested on a company's live data. Questions
+and answers: `evals/golden/diabetes.yaml`.
 
 ## Built with
 

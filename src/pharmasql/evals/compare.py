@@ -10,8 +10,10 @@ How "matches" is decided (execution accuracy, deliberately lenient about form, s
 - EXTRA columns are allowed (a model may add product_name next to the total), but every gold
   column must be found in the candidate, with the rows lining up.
 - Values are normalised: floats rounded to 4 decimals, Decimals become floats, timestamps at
-  midnight become dates, strings are stripped. A percentage written as 34.5 vs 0.345 does NOT
-  match: that is a real difference a user would see.
+  midnight become dates, strings are stripped.
+- A gold column that is a share or a percentage (its name ends in _share, _pct, _ratio or _rate) may
+  also be answered as a percentage: 3.96 matches 0.0396. It needs at least one decimal, so a number
+  that only happens to be close does not pass. Nothing else is rescaled.
 """
 
 from __future__ import annotations
@@ -95,6 +97,20 @@ def normalise(value):
     return value
 
 
+PERCENT_NAMES = ("_share", "_pct", "_ratio", "_rate")
+
+
+def _as_percent(gold: list, pred: list) -> list | None:
+    """The gold fractions as percentages, rounded to as many decimals as `pred` uses (1 to 4). None: not percentages."""
+    numbers = lambda values: all(v is None or (isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)) for v in values)  # noqa: E731
+    if not numbers(gold) or not numbers(pred):
+        return None
+    decimals = max((len(str(normalise(v)).partition(".")[2]) for v in pred if v is not None), default=0)
+    if not decimals:
+        return None
+    return [None if v is None else normalise(round(float(v) * 100, decimals)) for v in gold]
+
+
 def _sort_key(value):
     return (type(value).__name__, str(value))
 
@@ -119,18 +135,21 @@ def compare_results(gold: QueryResult, pred: QueryResult) -> Comparison:
     candidates = []
     for i in range(len(gold.columns)):
         g_col = _column(g_rows, i)
-        options = [j for j, p_col in enumerate(p_cols) if p_col == g_col]
+        options = [(j, [r[i] for r in g_rows]) for j, p_col in enumerate(p_cols) if p_col == g_col]
+        if gold.columns[i].lower().endswith(PERCENT_NAMES):
+            for j, p_col in enumerate(p_cols):
+                percent = _as_percent([r[i] for r in gold.rows], [r[j] for r in pred.rows])
+                if percent is not None and sorted(percent, key=_sort_key) == p_col:
+                    options.append((j, percent))
         if not options:
             return Comparison(status="mismatch", reason=f"no column matches gold column '{gold.columns[i]}'", **shapes)
         candidates.append(options)
 
     # 2. Pick one candidate column per gold column so that whole rows line up too.
-    target = Counter(g_rows)
-
-    def search(i: int, chosen: list[int]) -> bool:
+    def search(i: int, chosen: list[tuple[int, list]]) -> bool:
         if i == len(candidates):
-            return Counter(tuple(r[j] for j in chosen) for r in p_rows) == target
-        return any(search(i + 1, chosen + [j]) for j in candidates[i] if j not in chosen)
+            return Counter(tuple(r[j] for j, _ in chosen) for r in p_rows) == Counter(zip(*(values for _, values in chosen)))
+        return any(search(i + 1, chosen + [(j, values)]) for j, values in candidates[i] if j not in [c for c, _ in chosen])
 
     if search(0, []):
         return Comparison(status="match", **shapes)

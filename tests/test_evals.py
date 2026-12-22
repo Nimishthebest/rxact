@@ -57,8 +57,30 @@ def test_wrong_answers_do_not_match(pred, reason):
     assert c.status == "mismatch" and reason in c.reason
 
 
-def test_percent_vs_fraction_is_a_mismatch():
-    assert compare_results(result(["s"], [(0.345,)]), result(["s"], [(34.5,)])).status == "mismatch"
+@pytest.mark.parametrize("column, gold, pred, status", [
+    ("trx_change_pct", [0.0396039], [3.96], "match"),              # the same change, written as a percentage
+    ("market_share", [0.1821766, 0.25], [18.2, 25.0], "match"),
+    ("market_share", [0.1821766], [37.2], "mismatch"),              # another definition of the market
+    ("market_share", [0.1821766], [18.3], "mismatch"),
+    ("market_share", [0.1821766], [18], "mismatch"),                # too coarse to tell
+    ("trx", [0.345], [34.5], "mismatch"),                           # only shares and percentages may be rescaled
+])
+def test_a_share_may_be_written_as_a_percentage(column, gold, pred, status):
+    assert compare_results(result([column], [(v,) for v in gold]), result(["x"], [(v,) for v in pred])).status == status
+
+
+def test_percentages_must_line_up_with_their_rows():
+    gold = result(["region", "market_share"], [("West", 0.125), ("South", 0.148)])
+    assert compare_results(gold, result(["r", "pct"], [("South", 14.8), ("West", 12.5)])).status == "match"
+    assert compare_results(gold, result(["r", "pct"], [("South", 12.5), ("West", 14.8)])).status == "mismatch"
+
+
+def test_asking_back_is_right_only_where_the_item_says_so(diabetes):
+    con, _ = diabetes
+    _, items = load_golden(ROOT / "evals" / "golden" / "diabetes.yaml")
+    picked = [i for i in items if i.id in ("H01", "S01")]
+    results = run_eval(lambda q: SystemOutput(route="clarify"), picked, con, workers=1)
+    assert {r.id: r.comparison.status for r in results} == {"H01": "match", "S01": "no_sql"}
 
 
 # ---- safety -----------------------------------------------------------------------------------
