@@ -1,19 +1,15 @@
 import type { ReactNode } from "react";
+import { About, Stack } from "@/components/landing/about";
+import { Architecture } from "@/components/landing/architecture";
 import { Closing } from "@/components/landing/closing";
-import { Demo } from "@/components/landing/demo";
 import { Dots } from "@/components/landing/dots/dots";
 import { HeroFigures } from "@/components/landing/hero-figures";
-import { HowItWorks } from "@/components/landing/how-it-works";
-import { Journey } from "@/components/landing/journey";
 import { Prescriptions } from "@/components/landing/prescriptions";
-import { Privacy } from "@/components/landing/privacy";
 import { QUESTIONS, Scores } from "@/components/landing/scores";
-import { Settled } from "@/components/landing/settled";
 import { Title } from "@/components/landing/title";
 import { Mark } from "@/components/mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Upload } from "@/components/upload";
-import { chatUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const WRAP = "mx-auto w-full max-w-[1240px] px-4 sm:px-8";
@@ -31,9 +27,9 @@ export function Landing() {
       <header className={cn(WRAP, "absolute inset-x-0 top-0 z-10 flex min-h-[72px] items-center gap-4 sm:gap-8")}>
         <a href="/" className="type-ui flex items-center gap-2 text-[17px] font-semibold whitespace-nowrap"><Mark />Pharma Semantic SQL</a>
         <nav aria-label="Sections" className="type-ui ml-auto flex gap-8 max-sm:hidden">
-          <a href="#demo" className="py-2 hover:text-primary">See it work</a>
-          <a href="#how" className="py-2 hover:text-primary">How it works</a>
-          <a href="#privacy" className="py-2 hover:text-primary">Privacy</a>
+          <a href="#project" className="py-2 hover:text-primary">Project</a>
+          <a href="#stack" className="py-2 hover:text-primary">Tech stack</a>
+          <a href="#architecture" className="py-2 hover:text-primary">Architecture</a>
         </nav>
         <div className="max-sm:ml-auto"><ThemeToggle /></div>
       </header>
@@ -44,24 +40,16 @@ export function Landing() {
           <div className={cn(WRAP, "relative z-2 grid content-center gap-7 max-lg:pt-8 max-lg:pb-[330px] lg:flex-1 lg:pb-20")}>
             <h1 className="max-w-[8.6em] text-[clamp(38px,5.7vw,86px)] leading-[1] font-[650] tracking-[-0.042em]">Upload your data here to get started</h1>
             <p className="type-lead max-w-[25em]">Ask it questions in plain English. Every number comes from a definition you approved.</p>
-            <div className="max-w-[540px]"><Upload /></div>
+            <div className="max-w-[460px]"><Upload /></div>
           </div>
         </section>
 
-        <Section id="demo" tint>
-          <Title className={TITLE}>Ask a question, get a number you can check</Title>
-          <Demo />
-          <p className="type-body mt-6 text-center text-muted-foreground">There’s an immunology sample too. <a href={chatUrl("immunology")} className="font-semibold text-foreground underline decoration-input underline-offset-4 hover:decoration-current">Ask about Dermavio</a></p>
+        <Section id="project" tint>
+          <Title className={TITLE}>Ask pharma data in plain English, get numbers you can check</Title>
+          <About />
         </Section>
 
         <Prescriptions />
-
-        <Section id="why">
-          <Title className={TITLE}>Settle it once, then stop arguing</Title>
-          <Settled />
-        </Section>
-
-        <Journey />
 
         <section className="bg-coral text-coral-foreground">
           <div className={cn(WRAP, "relative z-2 py-20 md:py-32")}>
@@ -74,25 +62,21 @@ export function Landing() {
           </div>
         </section>
 
-        <section id="how" data-theme="dark" className="bg-stage text-foreground">
-          <div className={cn(WRAP, "relative z-2 py-20 md:py-32")}>
-            <Title className={TITLE}>AI reads, code calculates</Title>
-            <p className={LEAD}>Your approved metrics come first. AI writes SQL only when none of them covers the question, and that SQL goes through the same checks.</p>
-            <HowItWorks />
-          </div>
-        </section>
+        <Section id="stack">
+          <Title className={TITLE}>What it’s built with</Title>
+          <Stack />
+        </Section>
 
-        <Section id="privacy">
-          <Title className={TITLE}>Know what leaves your computer</Title>
-          <p className={LEAD}>Results can contain rows from your data, so don’t upload anything that identifies a patient.</p>
-          <Privacy />
+        <Section id="architecture" tint>
+          <Title className={TITLE}>{"The compiler writes the SQL.\nGenAI is the backup."}</Title>
+          <p className={LEAD}>Pick a question and scroll to follow it. Both routes use the same approved definitions and pass the same checks.</p>
+          <Architecture />
         </Section>
 
         <Closing />
       </main>
 
-      <footer className={cn(WRAP, "flex flex-wrap items-center justify-between gap-x-8 gap-y-2 py-8")}>
-        <p className="type-subheading">Made by Nimish Shukla</p>
+      <footer className={cn(WRAP, "py-8")}>
         <p className="type-small text-muted-foreground">All brands, prescribers and numbers in the sample data are fictional.</p>
       </footer>
     </div>

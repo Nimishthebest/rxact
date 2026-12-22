@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, FileSpreadsheet, Upload as UploadIcon, X } from "lucide-react";
+import { DropZone } from "@/components/drop-zone";
 import { Problem } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
@@ -72,15 +73,19 @@ export function Upload() {
 
   return (
     <div className={cn("grid gap-3", chosen && "rounded-lg border bg-card p-4 shadow-raised sm:p-6")}>
-      {over && <div className="pointer-events-none fixed inset-3 z-30 grid place-items-center rounded-lg border-2 border-dashed border-primary bg-background/95"><p className="type-title">Drop your files here</p></div>}
-      <div className="flex flex-wrap items-center gap-3">
-        <label className={cn("relative rounded-md focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring", working ? "opacity-50" : "cursor-pointer")}>
+      {over && (chosen || scrollY > innerHeight / 2) && <div className="pointer-events-none fixed inset-3 z-30 grid place-items-center rounded-lg border-2 border-dashed border-primary bg-background/95"><p className="type-title">Drop your files here</p></div>}
+      {chosen ? (
+        <label className={cn("relative justify-self-start rounded-md focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring", working ? "opacity-50" : "cursor-pointer")}>
           <input type="file" multiple accept=".xlsx,.xlsm,.csv" disabled={!!working} className="absolute inset-0 size-full cursor-[inherit] opacity-0"
             onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
-          <Button asChild variant={chosen ? "outline" : "primary"} size="lg" className={cn(!chosen && "h-14 px-8 text-[17px]")}><span><UploadIcon aria-hidden="true" />{chosen ? "Add more files" : "Choose files"}</span></Button>
+          <Button asChild variant="outline" size="lg"><span><UploadIcon aria-hidden="true" />Add more files</span></Button>
         </label>
-        {!chosen && <Button asChild size="lg" variant="ghost" className="h-14 px-5 text-[17px] text-foreground max-sm:-ml-5"><a href={chatUrl("diabetes")}>Try sample data<ArrowRight aria-hidden="true" /></a></Button>}
-      </div>
+      ) : (
+        <>
+          <DropZone over={over} onFiles={add} />
+          <Button asChild className="mt-1 min-h-11 justify-self-start px-5"><a href={chatUrl("diabetes")}>Try sample data<ArrowRight aria-hidden="true" /></a></Button>
+        </>
+      )}
       {wrongFiles && <Problem>{wrongFiles}</Problem>}
 
       {chosen && (
@@ -117,7 +122,7 @@ export function Upload() {
       )}
 
       {problem && <Problem>{problem}</Problem>}
-      <p className={cn("type-small text-muted-foreground", !chosen && "max-w-[25em]")}>Excel or CSV, up to 100 MB. Results are sent to Claude, so leave out anything that identifies a patient.</p>
+      <p className={cn("type-small text-muted-foreground", !chosen && "max-w-[32em]")}>Excel or CSV, up to 100 MB. Results are sent to Claude, so leave out anything that identifies a patient.</p>
     </div>
   );
 }

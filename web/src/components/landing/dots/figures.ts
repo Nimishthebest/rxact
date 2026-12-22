@@ -125,10 +125,6 @@ function bottle() {
 export const MARKET = 6340, BRAND = 1155;
 // [our brand, all] for each way to define the market
 export const SHARES = [[BRAND, MARKET], [BRAND, 3103], [237, 476]] as const;
-export const REGIONS = [["Northeast", 259, 1026], ["Midwest", 310, 1417], ["Southeast", 225, 1248], ["South Central", 188, 1267], ["West", 173, 1382]] as const;
-export const REGION_BOX = { left: 0.24, right: 0.17, row: 0.62 };             // parts of the box: room for names, for shares, a row's fill
-export const FRACTION_BOX = { height: 0.3, top: 0.12, bottom: 0.6 };
-
 /** `count` places on an even grid inside a pill, left to right. */
 function pill(count: number, x: number, y: number, w: number, h: number): { at: [number, number][]; gap: number } {
   const r = Math.min(w, h) / 2;
@@ -164,56 +160,13 @@ function share(which: number, w: number, h: number): Figure {
 }
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
 
-/** Spreadsheets as they come: tilted, overlapping, rows of short entries under a header. */
-function files(w: number, h: number): Figure {
-  const f = blank(true), k = Math.min(w / 640, h / 460);
-  const sheets = [[-0.23, -0.2, -0.12, 9], [0.24, -0.24, 0.09, 7], [-0.22, 0.25, 0.07, 6], [0.22, 0.22, -0.08, 8]] as const;
-  let id = 0;
-  const each = Math.floor(COUNT / sheets.length), gap = 5.1 * k;
-  sheets.forEach(([sx, sy, turn, columns], s) => {
-    const across = 58, cos = Math.cos(turn), sin = Math.sin(turn);
-    for (let i = 0, seen = 0; seen < each && i < each * 3; i++) {
-      const column = i % across, row = Math.floor(i / across), cell = Math.floor((column / across) * columns), inside = (column / across) * columns - cell;
-      if (row >= 40 || row % 3 === 2 || inside > 0.45 + ((cell * 37 + (row > 1 ? Math.floor(row / 3) * 53 : 0) + s * 11) % 40) / 100) continue;
-      const x = (column - across / 2) * gap, y = (row - 20) * gap;
-      f.p.set([sx * w + x * cos - y * sin, sy * h + x * sin + y * cos, 0], id * 3);
-      f.c[id] = row < 2 ? BERRY : (cell === 2 + (s % 3) ? CORAL : QUIET); f.on[id] = 1; id++; seen++;
-    }
-  });
-  f.gap = gap;
-  return f;
-}
-
-/** The definition as a picture: our brand's prescriptions over all of them, at one scale. */
-function fraction(w: number, h: number): Figure {
-  const f = blank(true), tall = h * FRACTION_BOX.height, { at, gap } = pill(MARKET, 0, (FRACTION_BOX.bottom + FRACTION_BOX.height / 2 - 0.5) * h, w * 0.98, tall);
-  const top = pill(BRAND, -w * 0.49 + (w * 0.98 * BRAND) / MARKET / 2 + 2, (FRACTION_BOX.top + FRACTION_BOX.height / 2 - 0.5) * h, Math.max(tall * 0.62, (w * 0.98 * BRAND) / MARKET), tall);
-  top.at.forEach(([x, y], i) => { f.p.set([x, y, 0], i * 3); f.c[i] = CORAL; f.on[i] = 1; });
-  at.forEach(([x, y], i) => { const id = BRAND + i; f.p.set([x, y, 0], id * 3); f.c[id] = i < BRAND ? CORAL : BERRY; f.on[id] = 1; });
-  f.gap = Math.min(gap, top.gap);
-  return f;
-}
-
-/** The answer: each region's prescriptions in a row, our brand's first. */
-function regions(w: number, h: number): Figure {
-  const f = blank(true), { left, right, row } = REGION_BOX, wide = w * (1 - left - right), tall = (h / REGIONS.length) * row;
-  let ours = 0, others = BRAND, gap = 99;
-  REGIONS.forEach(([, brand, all], r) => {
-    const places = pill(all, w * (left - 0.5) + wide / 2, h * ((r + 0.5) / REGIONS.length - 0.5), wide, tall);
-    gap = Math.min(gap, places.gap);
-    places.at.forEach(([x, y], i) => { const id = i < brand ? ours++ : others++; f.p.set([x, y, 0], id * 3); f.c[id] = i < brand ? CORAL : QUIET; f.on[id] = 1; });
-  });
-  f.gap = gap;
-  return f;
-}
-
 const SOLID: Record<string, () => Figure> = {
   capsule: () => capsule({ lean: 0.62, swing: 0.34, roll: 0, fit: 1.12 }),
   closing: () => capsule({ lean: 0.1, swing: 0.2, fit: 1.95 }),
   aspirin, blister, dna, bottle,
 };
 const FLAT: Record<string, (w: number, h: number) => Figure> = {
-  "share-0": (w, h) => share(0, w, h), "share-1": (w, h) => share(1, w, h), "share-2": (w, h) => share(2, w, h), files, fraction, regions,
+  "share-0": (w, h) => share(0, w, h), "share-1": (w, h) => share(1, w, h), "share-2": (w, h) => share(2, w, h),
 };
 
 const made = new Map<string, Figure>();
