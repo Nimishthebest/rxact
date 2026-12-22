@@ -1,21 +1,12 @@
-import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { ArrowRight, FileSpreadsheet, TriangleAlert, Upload as UploadIcon, X } from "lucide-react";
+import { useEffect, useState, type DragEvent, type FormEvent } from "react";
+import { ArrowRight, FileSpreadsheet, Upload as UploadIcon, X } from "lucide-react";
+import { Problem } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
-import { chatUrl, definitionsUrl, getDatasets, startDraft, uploadFiles, type Dataset } from "@/lib/api";
+import { chatUrl, definitionsUrl, getDatasets, startDraft, title, uploadFiles, type Dataset } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const TYPES = /\.(xlsx|xlsm|csv)$/i;
-
-function Problem({ children }: { children: string }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.scrollIntoView({ block: "nearest" }), [children]);      // never fail off screen
-  return (
-    <div ref={box} role="alert" className="type-ui flex gap-3 rounded-md bg-destructive-soft px-4 py-3 whitespace-pre-line text-destructive">
-      <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><p className="min-w-0 wrap-anywhere">{children}</p>
-    </div>
-  );
-}
 
 /** Choose files, name them, then upload and start the draft. The definitions page takes over from there. */
 export function Upload() {
@@ -58,7 +49,7 @@ export function Upload() {
         setUploaded(dataset);
       }
       setWorking("Starting the draft");
-      await startDraft(dataset, notes.trim());
+      await startDraft(dataset, { notes: notes.trim() });
       location.href = definitionsUrl(dataset);
     } catch (error) {
       setProblem((error as Error).message);
@@ -145,7 +136,7 @@ function Samples() {
         {samples.map(({ name, description }) => (
           <a key={name} href={chatUrl(name)} className="flex items-center justify-between gap-3 rounded-md border border-input bg-background px-4 py-3 transition-colors hover:bg-accent">
             <span className="grid min-w-0">
-              <b className="type-ui font-semibold">{name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " ")}</b>
+              <b className="type-ui font-semibold">{title(name)}</b>
               <span className="type-small line-clamp-2 text-muted-foreground">{SAMPLE_NOTES[name] ?? description}</span>
             </span>
             <ArrowRight className="size-4 shrink-0" aria-hidden="true" />

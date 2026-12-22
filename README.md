@@ -57,9 +57,9 @@ src/pharmasql/            the application
   evals/judge.py          answer judge: grades answer text against golden key_facts, one verdict per fact
   evals/layer_compare.py  draft vs reviewed layer by meaning: same metric totals, same row groupings (names ignored)
   config.py               config/models.yaml job -> LangChain chat model
-web/                      the web page, being rebuilt in React, Tailwind and shadcn/ui: landing page and upload so far
+web/                      the web page, being rebuilt in React, Tailwind and shadcn/ui: landing page, upload and definitions so far
                           (`cd web && npm install && npm run build`; `npm run dev` while editing, with serve.py running)
-frontend/                 pages not rebuilt yet (definitions, chat), and the fallback when web/ isn't built: plain HTML, CSS and JavaScript, no build step (edit a file, refresh the page)
+frontend/                 the chat page (not rebuilt yet), and the fallback when web/ isn't built: plain HTML, CSS and JavaScript, no build step (edit a file, refresh the page)
 scripts/                  dev tools, NOT part of the app
   generate_synthetic_data.py
   run_eval.py             python scripts/run_eval.py --system baseline|semantic|full|assistant|gold [--model JOB|ID] [--only S01,H05]
