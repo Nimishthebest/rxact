@@ -2,9 +2,9 @@ import { cn } from "@/lib/utils";
 
 // The path of a question through the system (src/pharmasql/assistant.py), drawn twice: across for wide screens, down for phones.
 const LOOK = {
-  you: { box: "fill-foreground", text: "fill-background", name: "You" },
-  ai: { box: "fill-coral", text: "fill-coral-foreground", name: "AI" },
-  code: { box: "fill-background stroke-input", text: "fill-foreground", name: "Code" },
+  you: { box: "stroke-foreground", on: "fill-foreground", text: "fill-background", name: "You" },
+  ai: { box: "stroke-coral", on: "fill-coral", text: "fill-coral-foreground", name: "AI" },
+  code: { box: "stroke-input", on: "fill-input", text: "fill-background", name: "Code" },
 };
 const NODES = {
   ask: ["you", "You ask", "In plain English"],
@@ -45,18 +45,18 @@ const DOWN: Layout = {
 function Drawing({ layout: { top, width, height, box, at, arrows, labels }, id, lit, className }: { layout: Layout; id: string; lit: readonly Node[]; className: string }) {
   return (
     <svg viewBox={`-6 ${top - 6} ${width + 12} ${height + 12}`} aria-hidden="true" className={cn("h-auto w-full", className)}>
-      <defs><marker id={id} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" className="fill-muted-foreground" /></marker></defs>
-      {arrows.map(([, , d]) => <path key={d} d={d} fill="none" strokeWidth={1.5} strokeLinejoin="round" className="stroke-muted-foreground" markerEnd={`url(#${id})`} />)}
-      {arrows.map(([from, to, d]) => lit.includes(to) && (lit.includes(from) || from === "check") && <path key={`${lit} ${d}`} d={d} pathLength={1} fill="none" strokeWidth={3.5} strokeLinejoin="round" className="draw stroke-berry dark:stroke-primary" />)}
+      <defs><marker id={id} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" className="fill-input" /></marker></defs>
+      {arrows.map(([, , d]) => <path key={d} d={d} fill="none" strokeWidth={1.5} strokeLinejoin="round" className="stroke-input" markerEnd={`url(#${id})`} />)}
+      {arrows.map(([from, to, d]) => lit.includes(to) && (lit.includes(from) || from === "check") && <path key={`${lit} ${d}`} d={d} fill="none" strokeWidth={6} className="stream stroke-coral" />)}
       {labels.map(([x, y, text, anchor]) => <text key={text} x={x} y={y} textAnchor={anchor} className="fill-muted-foreground text-[13px]">{text}</text>)}
       {(Object.keys(NODES) as Node[]).map((key) => {
-        const [who, title, detail] = NODES[key], [x, y] = at[key], look = LOOK[who];
+        const [who, title, detail] = NODES[key], [x, y] = at[key], look = LOOK[who], on = lit.includes(key), ink = cn("transition-[fill] duration-500", on ? look.text : "fill-foreground");
         return (
           <g key={key}>
-            {lit.includes(key) && <rect x={x - 5} y={y - 5} width={box + 10} height={TALL + 10} rx={19} fill="none" strokeWidth={2.5} className="stroke-berry dark:stroke-primary" />}
-            <rect x={x} y={y} width={box} height={TALL} rx={14} className={look.box} />
-            <text x={x + box / 2} y={y + 28} textAnchor="middle" className={cn("text-[15px] font-[650]", look.text)}>{title}</text>
-            <text x={x + box / 2} y={y + 47} textAnchor="middle" className={cn("text-[13px]", look.text)}>{detail}</text>
+            <rect x={x} y={y} width={box} height={TALL} rx={TALL / 2} strokeWidth={1.5} className={cn("fill-stage", look.box)} />
+            <rect x={x} y={y} width={box} height={TALL} rx={TALL / 2} className={cn("transition-opacity duration-500", look.on, !on && "opacity-0")} />
+            <text x={x + box / 2} y={y + 28} textAnchor="middle" className={cn("text-[15px] font-[650]", ink)}>{title}</text>
+            <text x={x + box / 2} y={y + 47} textAnchor="middle" className={cn("text-[13px]", ink)}>{detail}</text>
           </g>
         );
       })}
@@ -64,31 +64,26 @@ function Drawing({ layout: { top, width, height, box, at, arrows, labels }, id, 
   );
 }
 
-const Layer = ({ name, tools, note }: { name: string; tools: string; note?: string }) => (
-  <p className="type-ui flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-5 py-4 sm:px-8"><b className="type-subheading">{name}</b><span className="font-semibold text-berry dark:text-primary">{tools}</span>{note && <span className="font-normal text-muted-foreground lg:ml-auto">{note}</span>}</p>
-);
-
-/** The whole system in layers, with a question's path inside the server.
- *  lit: the boxes that are at work in the step being shown. */
+/** The path of a question. lit: the boxes that are at work in the step being shown. */
 export function Architecture({ lit }: { lit: readonly Node[] }) {
   return (
-    <figure className="mt-12">
+    <figure>
       <p className="sr-only">You ask in plain English. Claude Haiku reads the question using the names in the semantic layer, the metrics you approved. If a metric covers it, the compiler builds the SQL from its formula with sqlglot. If none does, Claude Sonnet writes the SQL. Either way the SQL is checked to be read-only, then DuckDB runs it on your files, and Claude Haiku writes the answer from the result.</p>
-      <div className="overflow-hidden rounded-lg border border-input bg-background">
-        <Layer name="The pages" tools="React, Tailwind CSS" />
-        <div className="border-y border-input bg-muted">
-          <Layer name="The server" tools="Python, FastAPI" note="LangGraph and LangChain move each question through these steps" />
-          <div className="px-4 pt-4 pb-8 sm:px-8 lg:pt-6 lg:pb-10">
-            <Drawing layout={ACROSS} id="across" lit={lit} className="max-lg:hidden" />
-            <Drawing layout={DOWN} id="down" lit={lit} className="mx-auto max-w-[400px] lg:hidden" />
-          </div>
-        </div>
-        <Layer name="The tests" tools="MLflow" note="Records every scored run" />
-      </div>
-      <figcaption className="type-ui mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 font-normal text-muted-foreground">
-        {Object.values(LOOK).map(({ name, box }) => <span key={name} className="flex items-center gap-2"><svg width="16" height="16" aria-hidden="true"><rect x="1" y="1" width="14" height="14" rx="4" className={box} /></svg>{name}</span>)}
-        <span>If your data can’t answer the question, it says so or asks what you meant.</span>
-      </figcaption>
+      <Drawing layout={ACROSS} id="across" lit={lit} className="max-lg:hidden" />
+      <Drawing layout={DOWN} id="down" lit={lit} className="mx-auto max-w-[400px] lg:hidden" />
     </figure>
   );
 }
+
+const LAYERS = [
+  ["The pages", "React, Tailwind CSS", "What you see and click"],
+  ["The server", "Python, FastAPI", "LangGraph and LangChain move each question through the steps above"],
+  ["The tests", "MLflow", "Records every scored run"],
+];
+
+/** What runs around that path. */
+export const Layers = () => (
+  <dl className="mt-14 grid gap-x-12 gap-y-7 border-t border-stage-line pt-8 md:mt-20 md:grid-cols-3">
+    {LAYERS.map(([name, tools, note]) => <div key={name}><dt className="type-ui font-normal text-muted-foreground">{name}</dt><dd className="type-heading mt-1">{tools}</dd><dd className="type-ui mt-1.5 font-normal text-muted-foreground">{note}</dd></div>)}
+  </dl>
+);

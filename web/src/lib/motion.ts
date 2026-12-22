@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-/** True from the first time the element is on screen. Pair it with .reveal or .join (index.css). */
-export function useSeen<T extends Element>(): [RefObject<T | null>, boolean] {
+/** True from the first time the element is on screen. Pair it with .reveal or .join (index.css).
+ *  foot: how far up from the bottom of the screen it has to be. */
+export function useSeen<T extends Element>(foot = "-12%"): [RefObject<T | null>, boolean] {
   const ref = useRef<T>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
-    const watch = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { setSeen(true); watch.disconnect(); } }, { rootMargin: "0px 0px -12% 0px" });
+    const watch = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { setSeen(true); watch.disconnect(); } }, { rootMargin: `0px 0px ${foot} 0px` });
     watch.observe(ref.current!);
     return () => watch.disconnect();
-  }, []);
+  }, [foot]);
   return [ref, seen];
 }
 

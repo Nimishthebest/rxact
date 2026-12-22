@@ -1,23 +1,18 @@
-import { ArrowRight, ArrowUp } from "lucide-react";
+import { ArrowRight, Upload } from "lucide-react";
+import { Title } from "@/components/landing/title";
+import { Button } from "@/components/ui/button";
 import { chatUrl } from "@/lib/api";
 
-const HALF = "group/half flex min-h-[150px] flex-col justify-center gap-2 px-8 py-8 transition-[flex-grow] duration-500 ease-join focus-visible:outline-offset-[-8px] focus-visible:outline-stage-foreground sm:px-14 md:flex-1 md:hover:grow-[1.35] md:focus-visible:grow-[1.35]";
-
-/** The capsule once more, as the two ways to start. The half you point at takes more of it. */
+/** The capsule comes back, its halves closing as the page ends. */
 export function Closing() {
   return (
     <section className="bg-stage text-stage-foreground">
-      <div className="mx-auto w-full max-w-[1440px] px-4 py-20 sm:px-8 md:py-28">
-        <h2 className="text-center text-[clamp(38px,6.3vw,92px)] leading-none font-[650] tracking-[-0.042em] text-balance">Try it on your own numbers</h2>
-        <div className="mt-10 flex gap-1.5 max-md:flex-col md:mt-16 md:h-[280px]">
-          <a href="#upload" className={`${HALF} rounded-t-[56px] bg-capsule text-white md:rounded-l-[140px] md:rounded-tr-none md:pl-24`}>
-            <span className="type-title flex items-center gap-4 max-sm:text-[30px]">Upload your data<ArrowUp className="size-8 shrink-0" aria-hidden="true" /></span>
-            <span className="type-body text-white/85">Excel or CSV files</span>
-          </a>
-          <a href={chatUrl("diabetes")} className={`${HALF} rounded-b-[56px] bg-coral text-coral-foreground md:rounded-r-[140px] md:rounded-bl-none`}>
-            <span className="type-title flex items-center gap-4 max-sm:text-[30px]">Open the sample<ArrowRight className="size-8 shrink-0" aria-hidden="true" /></span>
-            <span className="type-body">Diabetes data, ready to ask</span>
-          </a>
+      <div className="relative z-2 mx-auto grid min-h-[min(100svh,940px)] w-full max-w-[1240px] content-between justify-items-center gap-4 px-4 pt-20 pb-16 text-center sm:px-8 md:pt-28 md:pb-20">
+        <Title className="text-[clamp(40px,6.8vw,104px)] leading-[0.98] font-[650] tracking-[-0.045em] text-balance">Try it on your own numbers</Title>
+        <div data-figure="closing" data-ground="stage" aria-hidden="true" className="h-[clamp(280px,48vh,460px)] w-full max-w-[860px]" />
+        <div className="flex flex-wrap justify-center gap-3">
+          <Button asChild size="lg" className="h-14 border-coral bg-coral px-8 text-[17px] text-coral-foreground hover:bg-coral/90 hover:text-coral-foreground"><a href="#upload"><Upload aria-hidden="true" />Upload your data</a></Button>
+          <Button asChild size="lg" variant="ghost" className="h-14 px-6 text-[17px] text-stage-foreground hover:bg-stage-line hover:text-stage-foreground"><a href={chatUrl("diabetes")}>Open the sample chat<ArrowRight aria-hidden="true" /></a></Button>
         </div>
       </div>
     </section>
