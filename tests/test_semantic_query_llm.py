@@ -143,6 +143,17 @@ def test_prompt_has_catalogue_values_and_dates(setup):
     assert prompt == build_system_prompt(layer, index, data_range)  # byte-identical -> cacheable
 
 
+def test_prompt_lists_every_loaded_column_and_assumes_none(setup):
+    """Whether a cost is in the data is decided by the loaded columns, never by a fixed list of examples."""
+    _, layer, index, data_range = setup
+    prompt = build_system_prompt(layer, index, data_range)
+    assert "formulary_tier" in prompt.split("## Tables and columns")[1]            # no metric or dimension uses it
+    rules = prompt.split("## Metrics")[0]
+    assert not any(word in rules for word in ("patients", "adherence", "prices", "outcomes"))
+    priced = index.model_copy(update={"columns": {**index.columns, "prices": ["product_id", "net_price"]}})
+    assert "- prices: product_id, net_price" in build_system_prompt(layer, priced, data_range)
+
+
 def test_system_prompt_is_marked_for_caching(setup):
     p, _ = planner(setup, [])
     assert p.system.content[0]["cache_control"] == {"type": "ephemeral"}

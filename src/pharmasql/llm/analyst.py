@@ -16,6 +16,7 @@ Kept a glass box on purpose:
 
 from __future__ import annotations
 
+import networkx as nx
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
@@ -34,17 +35,21 @@ Good reasons for a follow-up:
   a share or mix view (e.g. "Commercial share of each territory's TRx") shows what is distinctive.
 - Activity over time across many groups: a compact rate over time (e.g. "in-person share of calls
   by quarter") shows the trend better than hundreds of rows.
-- A word that can mean formulary access as well as sales ("preferred", "covered"): the formulary
-  view (tier and prior authorisation by plan) completes the answer.
 - A premise in the question that the data contradicts: a view that shows the true situation.
 
 Rules
 - Each follow-up is ONE plain-English question this data can answer, using the metrics and dimensions
-  listed below. Share / mix / percent-of-total and formulary questions are fine (the system can
-  answer them). Keep the user's own filters and period unless the follow-up is about something else.
+  listed below. Share / mix / percent-of-total questions are fine (the system can answer them). Keep the user's own filters and period unless the follow-up is about something else.
 - Never repeat the first query, never ask about data that does not exist, never ask the user.
 - If the first result already answers the question well, return no follow-ups.
 - reason: one sentence on why (or why not)."""
+
+
+# Said only when there are such tables: an example here is enough to make the model ask about it.
+OTHER_TABLES = """\
+Also in the data (follow-ups may ask about these too). When a word in the question can mean something
+in one of these tables as well as a metric (for example "preferred": sold most, or preferred by the
+plan), a view of that table completes the answer:"""
 
 
 class FollowUp(BaseModel):
@@ -105,7 +110,14 @@ def suggestion_text(triggers: list[str]) -> str | None:
 def describe_catalogue(layer: SemanticLayer) -> str:
     metrics = ", ".join(f"{m.name} ({m.label or m.name})" for m in layer.metrics)
     dims = ", ".join(d.name for d in layer.dimensions)
-    return f"Metrics: {metrics}\nDimensions: {dims}\nAlso available: formulary status (tier, prior authorisation) by plan and product."
+    # Tables no metric can reach through a join, e.g. formulary history. The SQL fallback can query them.
+    graph = nx.DiGraph((j.left, j.right) for j in layer.joins)
+    graph.add_nodes_from(t.name for t in layer.tables)
+    reached = {m.table for m in layer.measures}
+    for table in list(reached):
+        reached |= nx.descendants(graph, table)
+    others = "\n".join(f"- {t.name}: {' '.join(t.description.split())}" for t in layer.tables if t.name not in reached)
+    return f"Metrics: {metrics}\nDimensions: {dims}" + (f"\n{OTHER_TABLES}\n{others}" if others else "")
 
 
 class Analyst:

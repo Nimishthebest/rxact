@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 const MOMENTS: { name: string; out: string[]; back: string; note: string }[] = [
   { name: "Your files load", out: [], back: "", note: "They go into a database on your own computer. Drafting starts after that." },
   { name: "Metrics are drafted", out: ["Table and column names", "Value ranges and common values", "The notes and answers you type"], back: "Draft definitions", note: "Whole rows are never sent at this step." },
-  { name: "You ask a question", out: ["Your question and earlier ones", "Metric names and definitions", "The result of the query"], back: "The answer in words", note: "When no metric fits, column names and common values go too, and SQL comes back." },
+  { name: "You ask a question", out: ["Your question and earlier ones", "Definitions and column names", "Common values in your data", "The result of the query"], back: "The answer in words", note: "When no metric fits, Claude also writes the SQL. It still runs on your computer." },
 ];
 const STAYS = ["Your Excel and CSV files", "The database", "Every calculation"];
 

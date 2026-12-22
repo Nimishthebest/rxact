@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage
 from pharmasql.assistant import Assistant
 from pharmasql.evals import QueryResult
 from pharmasql.llm import Interpretation
-from pharmasql.llm.analyst import MAX_FOLLOW_UPS, Analyst, AnalystDecision, analysis_triggers
+from pharmasql.llm.analyst import MAX_FOLLOW_UPS, Analyst, AnalystDecision, analysis_triggers, describe_catalogue
 from pharmasql.llm.answer import change_check
 from pharmasql.semantic import SemanticQuery, build_value_index, load_layer
 from pharmasql.compiler import compile_query
@@ -79,6 +79,15 @@ def sq(**kw):
 
 def one(query):
     return {"parts": [{"question": "main", "query": query}]}
+
+
+def test_the_catalogue_offers_formulary_only_when_the_data_has_it(layer):
+    assert "- formulary_status: Formulary tier" in describe_catalogue(layer)
+    assert "- rx_weekly" not in describe_catalogue(layer)                 # its metrics are listed already
+    without = layer.model_copy(update={"tables": [t for t in layer.tables if t.name != "formulary_status"]})
+    model = AnalystModel({"reason": "fine"})
+    prompt = Analyst(model, without).system.content[0]["text"].lower()
+    assert "formulary" not in prompt and "also in the data" not in prompt
 
 
 # ---- WHEN it runs: plain code -----------------------------------------------------------------

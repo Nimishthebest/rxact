@@ -120,6 +120,7 @@ def _could_be_typo(a: str, b: str) -> bool:
 class ValueIndex(BaseModel):
     dimensions: dict[str, DimensionValues]
     aliases: dict[str, dict[str, str]] = {}  # dimension -> {raw variant: canonical}, from the layer
+    columns: dict[str, list[str]] = {}       # table -> every column loaded, also those no metric uses
 
     # ---- lookups used on every question ----------------------------------------------------
     def values(self, dimension: str) -> list[str]:
@@ -155,6 +156,9 @@ class ValueIndex(BaseModel):
                 examples = ", ".join(aliases.get(v.value, v.value) for v in entry.values[:5])
                 lines.append(f"{name}: {entry.distinct:,} values (checked on lookup), e.g. {examples}")
         return "\n".join(lines)
+
+    def describe_columns(self) -> str:
+        return "\n".join(f"- {table}: {', '.join(names)}" for table, names in self.columns.items())
 
     # ---- data quality: spelling variants in the data ---------------------------------------
     def variant_groups(self) -> list[VariantGroup]:
@@ -229,7 +233,11 @@ def build_value_index(con: duckdb.DuckDBPyConnection, layer: SemanticLayer,
             values=[ValueCount(value=v, rows=n) for v, n in rows[:max_distinct]],
             truncated=len(rows) > max_distinct)
     aliases = {d.name: d.alias_map() for d in layer.dimensions if d.value_aliases}
-    return ValueIndex(dimensions=dims, aliases=aliases)
+    columns: dict[str, list[str]] = {}
+    for table, column in con.execute("SELECT table_name, column_name FROM information_schema.columns "
+                                     "ORDER BY table_name, ordinal_position").fetchall():
+        columns.setdefault(table, []).append(column)
+    return ValueIndex(dimensions=dims, aliases=aliases, columns=columns)
 
 
 def resolve_query_values(query: SemanticQuery, index: ValueIndex) -> tuple[SemanticQuery, list[Issue]]:

@@ -80,10 +80,13 @@ How to fill each SemanticQuery
 - Never set cannot_express inside a part.
 
 cannot_express categories
-- not_in_data: asks about something this data does not contain (patients, adherence, prices, costs,
-  outcomes, a metric with no equivalent in the catalogue).
-- unsupported: the data has it, but a SemanticQuery cannot express it: formulary status / tiers /
-  prior authorisation (not modelled yet), set logic ("wrote X but not Y"), percent of total / mix.
+- not_in_data: no metric or dimension covers it AND no column under "Tables and columns" holds it.
+  Check that list first and never go by what this kind of data usually has: costs are in the data
+  when a cost column is listed, and are not when none is.
+- unsupported: the data has it, but a SemanticQuery cannot express it: a listed column that no metric
+  or dimension uses (for example formulary tier, when a table has it), set logic ("wrote X but not
+  Y"), percent of total / mix. Not for a condition that seems not to fit the metric: put that in a
+  part as usual and the system will check it.
 - ambiguous: a key word could mean clearly different things in THIS data and the choice changes the
   answer. Put the exact question to ask the user in question_for_user. Do NOT use this for a missing
   period or product: use the defaults (all data, all products) and the answer will state them.
@@ -99,6 +102,9 @@ Data covers {data_range}.
 
 ## Values that exist in the data
 {values}
+
+## Tables and columns (everything loaded; only for telling not_in_data from unsupported)
+{columns}
 """
 
 
@@ -171,7 +177,7 @@ def build_system_prompt(layer: SemanticLayer, index: ValueIndex, data_range: str
         f"- {d.name} [{d.type}, from {d.table}]: {' '.join(d.description.split())}{synonyms(d.synonyms)}"
         for d in layer.dimensions)
     return INSTRUCTIONS.format(data_range=data_range, metrics=metrics, dimensions=dimensions,
-                               values=index.describe_for_prompt())
+                               values=index.describe_for_prompt(), columns=index.describe_columns())
 
 
 # ---- planning ---------------------------------------------------------------------------------
