@@ -28,8 +28,8 @@ export function Landing() {
         <a href="/" className="type-ui flex items-center gap-2 text-[17px] font-semibold whitespace-nowrap"><Mark />Pharma Semantic SQL</a>
         <nav aria-label="Sections" className="type-ui ml-auto flex gap-8 max-sm:hidden">
           <a href="#project" className="py-2 hover:text-primary">Project</a>
-          <a href="#stack" className="py-2 hover:text-primary">Tech stack</a>
           <a href="#architecture" className="py-2 hover:text-primary">Architecture</a>
+          <a href="#stack" className="py-2 hover:text-primary">Tech stack</a>
         </nav>
         <div className="max-sm:ml-auto"><ThemeToggle /></div>
       </header>
@@ -62,15 +62,15 @@ export function Landing() {
           </div>
         </section>
 
+        <Section id="architecture" tint>
+          <Title className={TITLE}>{"The compiler writes the SQL.\nGenAI is the backup."}</Title>
+          <p className={LEAD}>Every question tries the compiler first. GenAI writes the SQL only as a fallback, when no approved metric covers the question. Pick one and scroll to follow it.</p>
+          <Architecture />
+        </Section>
+
         <Section id="stack">
           <Title className={TITLE}>What it’s built with</Title>
           <Stack />
-        </Section>
-
-        <Section id="architecture" tint>
-          <Title className={TITLE}>{"The compiler writes the SQL.\nGenAI is the backup."}</Title>
-          <p className={LEAD}>Pick a question and scroll to follow it. Both routes use the same approved definitions and pass the same checks.</p>
-          <Architecture />
         </Section>
 
         <Closing />

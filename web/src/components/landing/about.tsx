@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 const FACTS = [
   ["The problem", "Teams count the same metric in different ways, and GenAI on its own can write a different query each time."],
   ["Who it’s for", "Brand, sales and market access teams who track prescriptions, payers and rep calls."],
-  ["The idea", "People approve each definition once. A compiler turns it into SQL, and GenAI is the backup."],
+  ["The idea", "People approve each definition once. Each question tries the compiler first, and GenAI writes SQL only as a fallback."],
   ["The result", "24 of 31 test questions right, against 16 for AI writing the SQL alone."],
 ];
 
