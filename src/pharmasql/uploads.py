@@ -6,7 +6,8 @@ Who calls it:   the API (/uploads/...), for the setup page
 
 Steps: create (files are loaded and profiled) -> start_draft (the copilot, in the background, about a
 minute) -> review (the person sees every metric, its formula and its total) -> approve (edits applied,
-checked against the data, saved). Nothing can be asked about a dataset before approve.
+checked against the data, saved). Nothing can be asked about a dataset before approve. After that, change
+edits the definitions in use, with the same checks; a rejected change leaves them as they were.
 
 Everything about one dataset lives in data/uploads/<name>/ (gitignored): files/, draft.json, layer.yaml.
 So it survives a restart, and deleting the folder removes the dataset completely.
@@ -75,6 +76,7 @@ class MetricOut(BaseModel):
     description: str
     formula: str = Field(description="how it is calculated, in words")
     total: str | None = Field(description="its value over all the data, a quick sanity check; None = it did not run")
+    tables: list[str] = Field([], description="the tables its numbers come from")
 
 
 class DimensionOut(BaseModel):
@@ -147,19 +149,38 @@ class Upload:
                          joins=joins, review=self.review if self.status == "review" else None)
 
 
-def build_review(con: duckdb.DuckDBPyConnection, draft: DraftResult) -> Review:
-    layer = draft.layer
+class Definitions(BaseModel):
+    """What the chat shows of a dataset in use."""
+
+    editable: bool = Field(description="false for the sample datasets")
+    metrics: list[MetricOut]
+    dimensions: list[DimensionOut]
+    layer_yaml: str
+
+
+def to_yaml(data: dict) -> str:
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=110)
+
+
+def describe_layer(con: duckdb.DuckDBPyConnection, layer: SemanticLayer) -> tuple[list[MetricOut], list[DimensionOut]]:
+    """Every metric with its formula in words and its total, and every way to split it."""
     metrics = []
     for m in layer.metrics:
         try:
             sql = compile_query(SemanticQuery(metrics=[m.name]), layer, pretty=False)
             total = format_value(con.cursor().execute(sql).fetchone()[0], m.format == "percent")
-        except Exception:  # noqa: BLE001 - already listed in draft.problems
+        except Exception:  # noqa: BLE001 - a draft lists it in its problems
             total = None
         metrics.append(MetricOut(name=m.name, label=m.label or humanize(m.name), total=total,
-                                 description=" ".join(m.description.split()), formula=metric_formula(m, layer)))
+                                 description=" ".join(m.description.split()), formula=metric_formula(m, layer),
+                                 tables=sorted({layer.measure(x).table for x in layer.base_measures(m.name)})))
     dimensions = [DimensionOut(label=humanize(d.name), description=" ".join(d.description.split()),
                                values=[str(v) for v in d.sample_values[:8]]) for d in layer.dimensions]
+    return metrics, dimensions
+
+
+def build_review(con: duckdb.DuckDBPyConnection, draft: DraftResult) -> Review:
+    metrics, dimensions = describe_layer(con, draft.layer)
     return Review(metrics=metrics, dimensions=dimensions, left_out=draft.left_out, problems=draft.problems,
                   questions=[QuestionOut(**q.model_dump()) for q in draft.open_questions],
                   warnings=draft.warnings, layer_yaml=draft.layer_yaml)
@@ -185,7 +206,7 @@ def apply_edits(layer: SemanticLayer, edits: list[MetricEdit]) -> str:
     if not kept:
         raise UploadError("Keep at least one metric: questions are answered from them.")
     data["metrics"] = kept
-    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=110)
+    return to_yaml(data)
 
 
 # ---- all uploaded datasets ----------------------------------------------------------------------
@@ -312,20 +333,31 @@ class Uploads:
         with up.lock:
             if up.status == "drafting":
                 raise UploadError("Wait for the draft to finish first.")
+            if up.status == "approved":          # an old setup tab must not undo changes made since
+                raise UploadError("This dataset is already approved. Change its definitions from the chat.")
             if layer_yaml is None:
                 if up.draft is None:
                     raise UploadError("There are no definitions to approve yet.")
                 layer_yaml = apply_edits(up.draft.layer, edits)
-            layer, problems, _ = check_draft(up.con, layer_yaml)
-            if problems:
-                raise UploadError("These definitions don't fit the data yet:\n"
-                                  + "\n".join(f"- {p}" for p in problems[:10]))
-            assistant = self.assistant(up.con, layer)
-            (up.folder / "layer.yaml").write_text(
-                yaml.safe_dump(layer.model_dump(mode="json", exclude_defaults=True), sort_keys=False,
-                               allow_unicode=True, width=110), encoding="utf-8")
+            assistant = self._save(up.name, up.con, layer_yaml)
             up.status = "approved"
             return assistant
+
+    def change(self, name: str, current: Any, edits: list[MetricEdit], layer_yaml: str | None = None) -> Any:
+        """Change the definitions in use. current: the Assistant answering now; it stays valid if this fails."""
+        return self._save(name, current.con, layer_yaml if layer_yaml is not None else apply_edits(current.layer, edits))
+
+    def _save(self, name: str, con: duckdb.DuckDBPyConnection, layer_yaml: str) -> Any:
+        """Check definitions against the data, then write them. Returns the Assistant that uses them."""
+        layer, problems, _ = check_draft(con, layer_yaml)
+        if problems:
+            raise UploadError("These definitions don't fit the data yet:\n" + "\n".join(f"- {p}" for p in problems[:10]))
+        assistant = self.assistant(con, layer)
+        path = self.root / name / "layer.yaml"
+        new = path.with_suffix(".tmp")               # swapped in whole: a crash never leaves half a file
+        new.write_text(to_yaml(layer.model_dump(mode="json", exclude_defaults=True)), encoding="utf-8")
+        new.replace(path)
+        return assistant
 
     def approved(self) -> list[tuple[str, Path, Path]]:
         """(name, files folder, layer) for every approved upload on disk."""

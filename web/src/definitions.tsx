@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Files } from "@/components/definitions/files";
-import { ReviewScreen, type Answers, type Edits } from "@/components/definitions/review";
+import type { Edits } from "@/components/definitions/parts";
+import { ReviewScreen, type Answers } from "@/components/definitions/review";
 import { DitherCapsule } from "@/components/dither-capsule";
 import { Mark } from "@/components/mark";
 import { ThemeToggle } from "@/components/theme-toggle";

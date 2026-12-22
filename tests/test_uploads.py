@@ -12,9 +12,10 @@ import yaml
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
-from pharmasql.api import create_app
+from pharmasql.api import DatasetSource, create_app
 from pharmasql.ingest import connect, load_files
 from pharmasql.llm.copilot import Copilot, LayerDraft, OpenQuestion
+from pharmasql.semantic import SemanticLayer
 from pharmasql.uploads import Uploads
 
 LAYER = """
@@ -199,6 +200,74 @@ def test_your_own_definitions_skip_the_copilot_but_not_the_checks(make):
     assert client.post("/uploads/oncology_2026/approve", json={"layer_yaml": unsafe}).status_code == 400
     assert client.post("/uploads/oncology_2026/approve", json={"layer_yaml": LAYER}).status_code == 200
     assert model.prompts == []                                                         # nothing was sent anywhere
+
+
+def approved(client, yaml_text=LAYER):
+    send(client)
+    assert client.post("/uploads/oncology_2026/approve", json={"layer_yaml": yaml_text}).status_code == 200
+    return "/datasets/oncology_2026/definitions"
+
+
+def test_changing_definitions_builds_on_the_ones_in_use(make, tmp_path):
+    client, model = make()
+    url = approved(client)
+    before = client.get(url).json()
+    assert before["editable"] and [m["total"] for m in before["metrics"]] == ["200", "130", "65.0%"]
+    assert before["metrics"][2]["tables"] == ["sales"]
+
+    assert client.post(url, json={"metrics": [{"name": "trx", "label": "Scripts"}]}).status_code == 200
+    after = client.post(url, json={"metrics": [{"name": "share", "label": "Our share", "description": "Ours of all."}]}).json()
+    assert [m["label"] for m in after["metrics"]] == ["Scripts", "Onca TRx", "Our share"]          # both changes
+    assert after["metrics"][2]["formula"] == "Onca TRx divided by Scripts"
+    assert client.get("/datasets").json()[0]["examples"][0] == "What is Scripts by month?"         # in use at once
+    assert client.get(url).json() == after and model.prompts == []
+
+    again, _ = make()                                                                              # after a restart
+    assert again.get(url).json()["metrics"] == after["metrics"]
+    assert again.post(url, json={"metrics": [{"name": "share", "label": "x", "keep": False}]}).status_code == 200
+    assert [m["label"] for m in again.get(url).json()["metrics"]] == ["Scripts", "Onca TRx"]
+    assert sorted(p.name for p in (tmp_path / "oncology_2026").iterdir()) == ["files", "layer.yaml"]
+
+
+@pytest.mark.parametrize("body, message", [
+    ({"metrics": [{"name": "trx", "label": "TRx", "keep": False}]}, "calculated from TRx"),
+    ({"layer_yaml": LAYER.replace("expr: trx}", "expr: trxx}")}, "trxx"),
+    ({"layer_yaml": LAYER.replace("expr: trx}", 'expr: "trx); DROP TABLE sales; --"}')}, "don't fit the data"),
+    ({"layer_yaml": "not: [a layer"}, "don't fit the data"),
+])
+def test_a_rejected_change_leaves_the_definitions_as_they_were(make, tmp_path, body, message):
+    client, _ = make()
+    url = approved(client)
+    saved, before = (tmp_path / "oncology_2026" / "layer.yaml").read_bytes(), client.get(url).json()
+    res = client.post(url, json=body)
+    assert res.status_code == 400 and message in res.json()["detail"]
+    assert client.get(url).json() == before and (tmp_path / "oncology_2026" / "layer.yaml").read_bytes() == saved
+
+
+def test_an_old_setup_page_cannot_undo_later_changes(make):
+    client, _ = make(drafted())
+    send(client)
+    client.post("/uploads/oncology_2026/draft", json={})
+    wait(client)
+    assert client.post("/uploads/oncology_2026/approve", json={}).status_code == 200
+    url = "/datasets/oncology_2026/definitions"
+    client.post(url, json={"metrics": [{"name": "trx", "label": "Scripts"}]})
+    res = client.post("/uploads/oncology_2026/approve", json={})
+    assert res.status_code == 400 and "already approved" in res.json()["detail"]
+    assert client.get(url).json()["metrics"][0]["label"] == "Scripts"
+
+
+def test_sample_definitions_can_be_read_but_not_changed(tmp_path):
+    con = connect()
+    (tmp_path / "market.xlsx").write_bytes(workbook())
+    load_files([tmp_path / "market.xlsx"], con)
+    layer = SemanticLayer.model_validate(yaml.safe_load(LAYER))
+    client = TestClient(create_app([DatasetSource("sample", tmp_path / "x.yaml", lambda: ReadyAssistant(con, layer))]))
+    body = client.get("/datasets/sample/definitions").json()
+    assert body["editable"] is False and body["metrics"][0]["total"] == "200"
+    assert client.post("/datasets/sample/definitions", json={"layer_yaml": LAYER}).status_code == 403
+    assert client.get("/datasets/nope/definitions").status_code == 404
+    assert client.post("/datasets/nope/definitions", json={}).status_code == 404
 
 
 @pytest.mark.parametrize("typed, used", [("E2E test", "e2e_test"), ("2026 Q1", "2026_q1"), ("../..", "dataset")])

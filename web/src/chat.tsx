@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Plus, Square } from "lucide-react";
+import { ArrowUp, Plus, SlidersHorizontal, Square } from "lucide-react";
 import { Answer } from "@/components/chat/answer";
+import { DefinitionsPanel } from "@/components/chat/definitions-panel";
 import { Mark } from "@/components/mark";
 import { Problem } from "@/components/problem";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -31,6 +32,8 @@ export function Chat() {
   const [failure, setFailure] = useState("");
   const [current, setCurrent] = useState<string>();
   const [analyst, setAnalyst] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [opened, setOpened] = useState<string[]>([]);                    // their panels stay mounted, so closing one loses nothing
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const { turns, busy, run, stop, clear } = useChats(current, (name) => setDatasets((all) => all && all.map((d) => (d.name === name ? { ...d, loaded: true } : d))));
@@ -56,6 +59,8 @@ export function Chat() {
     else log.current?.scrollTo(0, 0);
   }, [current, last]);
 
+  const showDefinitions = () => { setEditing(!editing); if (current && !opened.includes(current)) setOpened([...opened, current]); };
+  const choose = (name: string) => { setCurrent(name); setEditing(false); };
   const newChat = () => { clear(); input.current?.focus(); };
   const examples = dataset ? EXAMPLES[dataset.name] ?? dataset.examples : [];
 
@@ -63,9 +68,10 @@ export function Chat() {
     <div className="flex h-dvh max-md:flex-col">
       <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4 md:hidden">
         <a href="/" aria-label="Pharma Semantic SQL, home"><Mark /></a>
-        {datasets && <select aria-label="Data" value={current} onChange={(e) => setCurrent(e.target.value)} className="type-ui h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-semibold">
+        {datasets && <select aria-label="Data" value={current} onChange={(e) => choose(e.target.value)} className="type-ui h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-semibold">
           {datasets.map((d) => <option key={d.name} value={d.name}>{title(d.name)}</option>)}
         </select>}
+        {dataset && <Button variant="ghost" size="icon" aria-label="Definitions" aria-expanded={editing} onClick={showDefinitions}><SlidersHorizontal /></Button>}
         {turns.length > 0 && <Button variant="ghost" size="icon" aria-label="New chat" onClick={newChat}><Plus /></Button>}
         <div className="ml-auto"><ThemeToggle /></div>
       </header>
@@ -76,9 +82,10 @@ export function Chat() {
           <nav aria-labelledby="data-label">
             <h2 id="data-label" className="type-small px-3 py-2 text-muted-foreground">Data</h2>
             <ul>{datasets?.map((d) => (
-              <li key={d.name}><button type="button" aria-current={d.name === current || undefined} onClick={() => setCurrent(d.name)}
+              <li key={d.name}><button type="button" aria-current={d.name === current || undefined} onClick={() => choose(d.name)}
                 className={cn("type-ui min-h-10 w-full rounded-md px-3 py-2 text-left transition-colors wrap-anywhere hover:bg-accent", d.name === current && "bg-accent font-semibold text-accent-foreground")}>{title(d.name)}</button></li>
             ))}</ul>
+            {dataset && <button type="button" aria-expanded={editing} onClick={showDefinitions} className={cn("type-ui mt-2 flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground", editing && "bg-accent text-accent-foreground")}><SlidersHorizontal className="size-4" aria-hidden="true" />Definitions</button>}
             <a href="/#upload" className="type-ui flex min-h-10 items-center gap-2 rounded-md px-3 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"><Plus className="size-4" aria-hidden="true" />Add your data</a>
           </nav>
           {turns.length > 0 && (
@@ -116,6 +123,9 @@ export function Chat() {
         {dataset && <Composer {...{ input, analyst, setAnalyst, stop }} key={dataset.name} busy={!!busy} onAsk={(q) => void run(dataset, q, analyst)}
           placeholder={turns.length ? "Ask a follow-up" : `Ask about the ${dataset.name.replaceAll("_", " ")} data`} />}
       </main>
+
+      {opened.map((name) => <DefinitionsPanel key={name} name={name} open={editing && name === current} onClose={() => setEditing(false)}
+        onSaved={() => { getDatasets().then(setDatasets, () => {}); }} />)}
     </div>
   );
 }

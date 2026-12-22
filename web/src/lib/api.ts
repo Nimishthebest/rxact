@@ -4,7 +4,7 @@
 export interface Dataset { name: string; description: string; loaded: boolean; uploaded: boolean; examples: string[] }
 export interface Table { name: string; source: string; rows: number; notes: string[]; columns: { name: string; role: string; examples: string[] }[] }
 /** total: its value over all the data; null = it doesn't run. */
-export interface Metric { name: string; label: string; description: string; formula: string; total: string | null }
+export interface Metric { name: string; label: string; description: string; formula: string; total: string | null; tables: string[] }
 export interface Question { topic: string; question: string; assumed: string }
 export interface Review {
   metrics: Metric[]; questions: Question[]; layer_yaml: string;
@@ -52,6 +52,13 @@ export const startDraft = (name: string, body: { notes?: string; answers?: Quest
 
 /** Checks the definitions against the data and saves them. Metrics not listed stay as drafted. */
 export const approve = (name: string, body: { metrics: MetricEdit[] } | { layer_yaml: string }) => post<unknown>(`${uploadPath(name)}/approve`, body);
+
+/** The definitions a dataset answers with right now. editable: false for the sample datasets. */
+export interface Definitions { editable: boolean; metrics: Metric[]; dimensions: Review["dimensions"]; layer_yaml: string }
+const definitionsPath = (name: string) => `/datasets/${encodeURIComponent(name)}/definitions`;
+export const getDefinitions = (name: string) => call<Definitions>(definitionsPath(name));
+/** Checked against the data first; if that fails, the ones in use stay. */
+export const changeDefinitions = (name: string, body: { metrics: MetricEdit[] } | { layer_yaml: string }) => post<Definitions>(definitionsPath(name), body);
 
 export const title = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " ");
 

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Problem } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
-import type { Table } from "@/lib/api";
+import type { Metric, MetricEdit, Table } from "@/lib/api";
 
 const ROLES: Record<string, string> = { id: "ID", time: "Date", measure: "Number", dimension: "Text" };
 
@@ -10,6 +10,19 @@ export const count = (n: number, one: string, many = `${one}s`) => `${n.toLocale
 
 export const Caution = ({ children }: { children: ReactNode }) =>
   <div className="type-ui rounded-md bg-caution-soft px-4 py-3 whitespace-pre-line text-caution wrap-anywhere">{children}</div>;
+
+/** Only what the person changed, by metric name; everything else stays as it is. */
+export type Edits = Record<string, Partial<Omit<MetricEdit, "name">>>;
+
+/** Add a change to `edits`. Typed back to what it was = no change. */
+export function withEdit(edits: Edits, was: Metric, change: Edits[string]): Edits {
+  const next = { ...edits[was.name], ...change };
+  if (next.label === was.label) delete next.label;
+  if (next.description === was.description) delete next.description;
+  if (next.keep) delete next.keep;
+  const { [was.name]: _, ...others } = edits;
+  return Object.keys(next).length ? { ...others, [was.name]: next } : others;
+}
 
 /** Runs `work` once at a time and keeps its error message to show. */
 export function useWork() {
@@ -42,7 +55,7 @@ export function Columns({ table }: { table: Table }) {
 }
 
 /** The semantic layer as YAML, for what the forms can't change. */
-export function DefinitionFile({ text, onApprove }: { text: string; onApprove: (body: { layer_yaml: string }) => Promise<void> }) {
+export function DefinitionFile({ text, action = "Check it and open the chat", onApprove }: { text: string; action?: string; onApprove: (body: { layer_yaml: string }) => Promise<void> }) {
   const [yaml, setYaml] = useState(text);
   const { working, problem, run } = useWork();
   return (
@@ -54,7 +67,7 @@ export function DefinitionFile({ text, onApprove }: { text: string; onApprove: (
       <Textarea aria-label="Definitions as YAML" spellCheck={false} rows={20} value={yaml} onChange={(e) => setYaml(e.target.value)} className="type-sql" />
       {problem && <Problem>{problem}</Problem>}
       <Button className="justify-self-start" disabled={working || !yaml.trim()} onClick={() => run(() => onApprove({ layer_yaml: yaml }))}>
-        {working ? "Checking it on your data" : "Check it and open the chat"}
+        {working ? "Checking it on your data" : action}
       </Button>
     </div>
   );

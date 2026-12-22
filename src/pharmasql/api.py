@@ -12,6 +12,8 @@ Endpoints
   GET  /uploads/{name}           where it stands; the setup page polls this while definitions are drafted
   POST /uploads/{name}/draft     start the copilot {notes, answers}
   POST /uploads/{name}/approve   {metrics: edits} or {layer_yaml}: check, save, open for questions
+  GET  /datasets/{name}/definitions    the definitions in use: every metric, its formula and its total
+  POST /datasets/{name}/definitions    change them, same body and checks as approve; uploaded datasets only
   GET  /            the web page (web/dist, then frontend/), same address as the API, so one command runs everything
   GET  /docs        interactive test page; /openapi.json is the spec a UI builder can read
 
@@ -56,7 +58,8 @@ from pharmasql.display import Column, Fact, describe_columns, example_questions,
 from pharmasql.evals import QueryResult
 from pharmasql.llm.answer import ranked_rows
 from pharmasql.llm.rewrite import MAX_TURNS, Turn
-from pharmasql.uploads import MAX_BYTES, MetricEdit, QuestionOut, UploadError, UploadOut, Uploads
+from pharmasql.uploads import (MAX_BYTES, Definitions, MetricEdit, QuestionOut, UploadError, UploadOut, Uploads,
+                               describe_layer, to_yaml)
 
 log = logging.getLogger("pharmasql.api")
 
@@ -75,6 +78,7 @@ class DatasetSource:
     build: Callable[[], Any]                      # -> Assistant (anything with .ask, .layer, .data_range)
     _assistant: Any = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _changing: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def assistant(self):
         with self._lock:                          # two first questions at once must not load twice
@@ -83,6 +87,13 @@ class DatasetSource:
                 self._assistant = self.build()
                 log.info("loaded dataset %s in %.1fs", self.name, time.perf_counter() - started)
             return self._assistant
+
+    def change(self, make: Callable[[Any], Any]):
+        """Swap in make(current assistant). One change at a time, so none is lost; questions keep running meanwhile."""
+        with self._changing:
+            new = make(self.assistant())
+            self._assistant = new
+            return new
 
     @property
     def loaded(self) -> bool:
@@ -305,6 +316,36 @@ def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[s
             out.append(DatasetOut(name=s.name, description=" ".join(layer.description.split()), loaded=s.loaded,
                                   uploaded=s.name in own, examples=example_questions(layer)))
         return out
+
+    def definitions_of(name: str, assistant) -> Definitions:
+        metrics, dimensions = describe_layer(assistant.con, assistant.layer)
+        return Definitions(editable=name in own, metrics=metrics, dimensions=dimensions,
+                           layer_yaml=to_yaml(assistant.layer.model_dump(mode="json", exclude_defaults=True)))
+
+    @app.get("/datasets/{name}/definitions", response_model=Definitions)
+    def definitions(name: str) -> Definitions:
+        if name not in datasets:
+            raise HTTPException(404, f"There is no dataset called '{name}'.")
+        try:
+            return definitions_of(name, datasets[name].assistant())
+        except Exception:  # noqa: BLE001 - full details in the server log only
+            log.exception("reading definitions failed (%s)", name)
+            raise HTTPException(500, "Reading the definitions hit an internal error; see the server log.") from None
+
+    @app.post("/datasets/{name}/definitions", response_model=Definitions)
+    def change_definitions(name: str, req: ApproveRequest) -> Definitions:
+        if name not in datasets:
+            raise HTTPException(404, f"There is no dataset called '{name}'.")
+        if name not in own:                                  # the evals are scored against these files
+            raise HTTPException(403, "This is a sample dataset, so its definitions can't be changed.")
+        try:
+            return definitions_of(name, datasets[name].change(
+                lambda current: uploads.change(name, current, req.metrics, req.layer_yaml)))
+        except UploadError as e:
+            raise HTTPException(400, str(e)) from None
+        except Exception:  # noqa: BLE001 - full details in the server log only
+            log.exception("changing definitions failed (%s)", name)
+            raise HTTPException(500, "Saving the definitions hit an internal error; see the server log.") from None
 
     @app.post("/ask", response_model=AskResponse)
     def ask(req: AskRequest) -> AskResponse:  # sync: runs in the thread pool, the event loop stays free

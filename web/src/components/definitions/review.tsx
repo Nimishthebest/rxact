@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
-import { Caution, Columns, count, DefinitionFile, useWork } from "@/components/definitions/parts";
+import { Caution, Columns, count, DefinitionFile, useWork, withEdit, type Edits } from "@/components/definitions/parts";
 import { Mark } from "@/components/mark";
 import { Problem } from "@/components/problem";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -9,8 +9,6 @@ import { Input, Textarea } from "@/components/ui/input";
 import { title, type Metric, type MetricEdit, type Question, type Review, type Table, type Upload } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-/** Only what the person changed, by metric name; everything else stays as drafted. */
-export type Edits = Record<string, Partial<Omit<MetricEdit, "name">>>;
 /** Only the answers they changed, by question. */
 export type Answers = Record<string, string>;
 
@@ -54,15 +52,7 @@ export function ReviewScreen({ upload, review, edits, setEdits, answers, setAnsw
 
   function edit(name: string, change: Edits[string]) {
     setProblem("");
-    const drafted = review.metrics.find((m) => m.name === name)!;
-    setEdits((all) => {
-      const next = { ...all[name], ...change };
-      if (next.label === drafted.label) delete next.label;            // typed back to what it was
-      if (next.description === drafted.description) delete next.description;
-      if (next.keep) delete next.keep;
-      const { [name]: _, ...others } = all;
-      return Object.keys(next).length ? { ...others, [name]: next } : others;
-    });
+    setEdits((all) => withEdit(all, review.metrics.find((m) => m.name === name)!, change));
   }
 
   function approveAll() {
