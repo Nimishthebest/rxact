@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ArrowRight, BadgeCheck, ChevronRight, CircleSlash, Sparkles } from "lucide-react";
 import { Prose } from "@/components/chat/prose";
 import { CopyButton, Result, worthShowing } from "@/components/chat/result";
 import { Problem } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import type { Part } from "@/lib/api";
 import type { Turn } from "@/lib/chats";
+import { cn } from "@/lib/utils";
 
 const KIND: Record<string, string> = { refuse: "This data can’t answer that", unsupported: "This data can’t answer that", failed: "No answer this time" };
 
@@ -23,6 +24,7 @@ export function Answer({ turn, dataset, busy, again }: { turn: Turn; dataset: st
           {reply && (
             <>
               {reply.understood_as && <p className="type-ui font-normal text-muted-foreground">Understood as: <b className="text-foreground">{reply.understood_as}</b></p>}
+              {reply.parts.length > 0 && <Source parts={reply.parts} />}
               <div className="grid gap-3">
                 {KIND[reply.status] && <p className="type-ui font-semibold text-muted-foreground">{KIND[reply.status]}</p>}
                 <Prose text={reply.answer} />
@@ -61,13 +63,24 @@ function Waiting({ since, loading }: { since: number; loading: string }) {
   );
 }
 
-function Workings({ parts }: { parts: Part[] }) {
+/** Who built the SQL. The compiler always gets the question first; the AI writes SQL only when no approved metric covers it. */
+function Source({ parts }: { parts: Part[] }) {
   const written = parts.filter((p) => p.source === "fallback").length;
+  const pill = "inline-flex items-center gap-1.5 rounded-pill px-3 py-1 font-semibold [&_svg]:size-4 [&_svg]:shrink-0";
+  const compiled = <span className={cn(pill, "bg-approved-soft text-approved")}><BadgeCheck aria-hidden="true" />Built by the compiler</span>;
+  const byAI = <span className={cn(pill, "bg-caution-soft text-caution")}><Sparkles aria-hidden="true" />SQL written by AI</span>;
+  return (
+    <p className="type-small flex flex-wrap items-center gap-2">
+      {!written ? compiled : written < parts.length ? <>{compiled}<span className="text-muted-foreground">and</span>{byAI}</>
+        : <><span className={cn(pill, "bg-muted text-muted-foreground")}><CircleSlash aria-hidden="true" />Not covered by your metrics</span><ArrowRight aria-label="so" className="size-4 text-muted-foreground" />{byAI}</>}
+    </p>
+  );
+}
+
+function Workings({ parts }: { parts: Part[] }) {
   return (
     <details className="group">
       <summary className="type-ui flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 [&::-webkit-details-marker]:hidden">
-        {written ? <span className="rounded-pill bg-caution-soft px-3 py-1 font-semibold text-caution">{written === parts.length ? "SQL written by AI" : "Approved metrics and SQL written by AI"}</span>
-          : <span className="rounded-pill bg-approved-soft px-3 py-1 font-semibold text-approved">From approved metrics</span>}
         <span className="flex items-center gap-1 text-muted-foreground"><ChevronRight className="size-4 transition-transform group-open:rotate-90" aria-hidden="true" />How this was worked out</span>
       </summary>
       {parts.map((part, i) => (

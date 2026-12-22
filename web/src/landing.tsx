@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Architecture } from "@/components/architecture";
 import { DitherCapsule } from "@/components/dither-capsule";
 import { HowItWorks } from "@/components/how-it-works";
 import { Mark } from "@/components/mark";
@@ -18,6 +19,14 @@ function Split({ title, text, children }: { title: string; text: string[]; child
   );
 }
 
+/** Left half: how it goes today. Right half: what this does about it. */
+const HALVES = [
+  [["Every team has its own market share", "Sales, brand and finance bring three numbers to one meeting."], ["One definition, approved once", "Everyone’s answer comes from the same one."]],
+  [["Small questions wait for an analyst", "A simple “by region?” turns into a request in a queue."], ["Ask it in plain English", "Get the answer in a sentence, with a chart and the table."]],
+  [["You can’t tell where a number came from", "So someone rebuilds it in Excel to be sure."], ["Every answer shows its working", "The definition, the dates and the SQL, one click away."]],
+  [["AI sounds just as sure when it’s wrong", "A confident guess looks like a fact."], ["Guesses are labelled", "You see when AI wrote the SQL instead of your approved metrics."]],
+];
+
 // All three calculated from the diabetes sample data, Q2 2026.
 const SHARES = [
   [18.2, "of all prescriptions in the market"],
@@ -35,11 +44,11 @@ const STACK = [
   ["Claude Haiku", "Reads questions and writes answers"],
   ["Claude Sonnet", "Drafts definitions, and writes SQL when none fits"],
   ["DuckDB", "Runs every query, locked to reading"],
-  ["sqlglot", "Builds the SQL from definitions"],
+  ["sqlglot", "Builds the SQL, and checks every query is read-only"],
   ["Python and FastAPI", "Serves the page and the API"],
-  ["LangChain and LangGraph", "Routes each question"],
+  ["LangChain and LangGraph", "Moves each question from step to step"],
   ["MLflow", "Records every test run"],
-  ["React and shadcn/ui", "This page"],
+  ["React and Tailwind CSS", "The pages you see"],
 ];
 
 export function Landing() {
@@ -48,6 +57,7 @@ export function Landing() {
       <header className={cn(WRAP, "flex min-h-[68px] items-center gap-4 sm:gap-6")}>
         <a href="/" className="type-ui flex items-center gap-2 font-semibold whitespace-nowrap"><Mark />Pharma Semantic SQL</a>
         <nav aria-label="Sections" className="type-ui ml-auto flex gap-6 text-muted-foreground max-sm:hidden">
+          <a href="#why" className="py-2 hover:text-foreground">What it does</a>
           <a href="#how" className="py-2 hover:text-foreground">How it works</a>
           <a href="#stack" className="py-2 hover:text-foreground">Tech stack</a>
         </nav>
@@ -64,11 +74,18 @@ export function Landing() {
           </div>
         </section>
 
-        <section id="how" className="border-y bg-sidebar">
+        <section id="why" className="border-y bg-sidebar">
           <div className={cn(WRAP, "py-16 md:py-24")}>
-            <h2 className={TITLE}>AI reads the question. Code calculates the number.</h2>
-            <p className="type-lead mt-4 text-muted-foreground">Follow one real question through: “What is Glucavex market share by region in Q2 2026?”</p>
-            <HowItWorks />
+            <h2 className={cn(TITLE, "mx-auto text-center")}>Stop arguing about whose number is right</h2>
+            <div aria-hidden="true" className="type-subheading mt-12 grid grid-cols-2 gap-1.5 text-muted-foreground max-md:hidden"><p className="pl-10">Today</p><p className="pl-10">With this</p></div>
+            <ul className="mt-4 grid gap-4 max-md:mt-10">
+              {HALVES.map(([[problem, why], [answer, how]]) => (
+                <li key={problem} className="grid gap-1.5 md:grid-cols-2">
+                  <div className="grid content-center gap-1 border bg-background px-6 py-6 max-md:rounded-t-[28px] md:rounded-l-[64px] md:px-10 md:py-7"><h3 className="type-subheading"><span className="type-small block text-muted-foreground md:sr-only">Today</span>{problem}</h3><p className="type-body text-muted-foreground">{why}</p></div>
+                  <div className="grid content-center gap-1 bg-coral px-6 py-6 text-coral-foreground max-md:rounded-b-[28px] md:rounded-r-[64px] md:px-10 md:py-7"><h3 className="type-subheading"><span className="type-small block md:sr-only">With this</span>{answer}</h3><p className="type-body">{how}</p></div>
+                </li>
+              ))}
+            </ul>
           </div>
         </section>
 
@@ -105,14 +122,26 @@ export function Landing() {
           </Split>
         </section>
 
-        <section id="stack" className="border-y bg-sidebar">
-          <Split title="What it’s built with" text={["One command runs the page, the API and the database on your own computer."]}>
-            <dl className="divide-y">
+        <section id="how" className="border-y bg-sidebar">
+          <div className={cn(WRAP, "py-16 md:py-24")}>
+            <h2 className={TITLE}>AI reads the question. Code calculates the number.</h2>
+            <p className="type-lead mt-4 text-muted-foreground">Follow one real question through: “What is Glucavex market share by region in Q2 2026?”</p>
+            <HowItWorks />
+          </div>
+        </section>
+
+        <section id="stack">
+          <div className={cn(WRAP, "py-16 md:py-24")}>
+            <h2 className={TITLE}>What happens to every question</h2>
+            <p className="type-lead mt-4 max-w-[42em] text-muted-foreground">Your approved metrics come first. AI writes SQL only when none of them covers the question, and that SQL goes through the same checks.</p>
+            <Architecture />
+            <h3 className="type-heading mt-16">What it’s built with</h3>
+            <dl className="mt-4 grid gap-x-16 border-t md:grid-cols-2">
               {STACK.map(([what, does]) => (
-                <div key={what} className="grid items-baseline gap-x-4 py-3 sm:grid-cols-2"><dt className="type-subheading">{what}</dt><dd className="type-ui text-muted-foreground">{does}</dd></div>
+                <div key={what} className="grid items-baseline gap-x-4 border-b py-3 sm:grid-cols-2"><dt className="type-subheading">{what}</dt><dd className="type-ui text-muted-foreground">{does}</dd></div>
               ))}
             </dl>
-          </Split>
+          </div>
         </section>
       </main>
 
