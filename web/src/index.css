@@ -47,6 +47,10 @@
   --series-4: #0a9a80;
   --series-5: #7a4ce0;
   --series-6: #f07a5a;
+  --stage: #3a0a20;
+  --stage-foreground: #ffeef2;
+  --stage-muted: #e3b9c8;
+  --stage-line: #6b2a47;
   --shadow-raised-value: 0 1px 2px rgba(82,16,51,0.06), 0 12px 32px -16px rgba(82,16,51,0.22);
 }
 [data-theme="dark"] {
@@ -85,6 +89,10 @@
   --series-4: #00a888;
   --series-5: #9887ef;
   --series-6: #e24d8b;
+  --stage: #2b0818;
+  --stage-foreground: #ffeef2;
+  --stage-muted: #dbb0c0;
+  --stage-line: #5e2440;
   --shadow-raised-value: 0 1px 2px rgba(0,0,0,0.4), 0 16px 40px -16px rgba(0,0,0,0.7);
 }
 
@@ -123,6 +131,12 @@
   --color-series-4: var(--series-4);
   --color-series-5: var(--series-5);
   --color-series-6: var(--series-6);
+  --color-stage: var(--stage);
+  --color-stage-foreground: var(--stage-foreground);
+  --color-stage-muted: var(--stage-muted);
+  --color-stage-line: var(--stage-line);
+  --ease-join: cubic-bezier(.65, 0, .15, 1);
+  --animate-rise: rise .6s cubic-bezier(.2, .7, .2, 1) both;
   --font-sans: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
   --radius-sm: 6px;
@@ -175,6 +189,27 @@
 /* The small capsule that turns while something is loading. */
 .loading-pill { display: inline-block; width: 26px; height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--berry) 50%, var(--coral) 50%); animation: turn 1.6s cubic-bezier(.6, 0, .3, 1) infinite; }
 @keyframes turn { to { transform: rotate(180deg); } }
+
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* Dots for the part of a capsule that isn't filled. */
+.dots { background-image: radial-gradient(circle, var(--stage-line) 2.5px, transparent 3px); background-size: 14px 14px; background-position: center; }
+.draw { stroke-dasharray: 1; animation: draw .8s cubic-bezier(.65, 0, .15, 1) both; }
+
+/* What arrives with the scroll (lib/motion.ts adds .in). Without motion everything is simply there. */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal { opacity: 0; transform: translateY(16px); transition: opacity .8s, transform .8s cubic-bezier(.2, .7, .2, 1); }
+  .join > * { opacity: 0; transition: opacity .5s, transform .9s cubic-bezier(.65, 0, .15, 1); }
+  .join > :first-child { transform: translateY(-7px); }
+  .join > :last-child { transform: translateY(7px); }
+  @media (width >= 48rem) {
+    .join > :first-child { transform: translateX(-36px); }
+    .join > :last-child { transform: translateX(36px); }
+  }
+  .fill-up { transform: translateX(-101%); transition: transform .45s cubic-bezier(.2, .7, .2, 1); }
+  .reveal.in, .join.in > *, .fill-up.in { opacity: 1; transform: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

@@ -64,7 +64,7 @@ function Waiting({ since, loading }: { since: number; loading: string }) {
 }
 
 /** Who built the SQL. The compiler always gets the question first; the AI writes SQL only when no approved metric covers it. */
-function Source({ parts }: { parts: Part[] }) {
+export function Source({ parts }: { parts: Part[] }) {
   const written = parts.filter((p) => p.source === "fallback").length;
   const pill = "inline-flex items-center gap-1.5 rounded-pill px-3 py-1 font-semibold [&_svg]:size-4 [&_svg]:shrink-0";
   const compiled = <span className={cn(pill, "bg-approved-soft text-approved")}><BadgeCheck aria-hidden="true" />Built by the compiler</span>;
@@ -77,7 +77,7 @@ function Source({ parts }: { parts: Part[] }) {
   );
 }
 
-function Workings({ parts }: { parts: Part[] }) {
+export function Workings({ parts }: { parts: Part[] }) {
   return (
     <details className="group">
       <summary className="type-ui flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 [&::-webkit-details-marker]:hidden">

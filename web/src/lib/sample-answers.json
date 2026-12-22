@@ -1,0 +1,307 @@
+[
+ {
+  "question": "What is Glucavex market share by region in Q2 2026?",
+  "part": {
+   "role": "main",
+   "purpose": null,
+   "source": "semantic",
+   "assumptions": [],
+   "sql": "WITH \"rx_weekly_agg\" AS (\n  SELECT\n    \"territory_alignment\".\"region\" AS \"region\",\n    SUM(\"rx_weekly\".\"trx\") FILTER(WHERE\n      \"product_master\".\"is_promoted_brand\" = 'Y') AS \"brand_trx\",\n    SUM(\"rx_weekly\".\"trx\") AS \"trx\"\n  FROM \"rx_weekly\"\n  JOIN \"hcp_master\"\n    ON \"rx_weekly\".\"hcp_id\" = \"hcp_master\".\"hcp_id\"\n  JOIN \"territory_alignment\"\n    ON \"hcp_master\".\"territory_id\" = \"territory_alignment\".\"territory_id\"\n  JOIN \"product_master\"\n    ON \"rx_weekly\".\"product_id\" = \"product_master\".\"product_id\"\n  WHERE\n    CAST(\"rx_weekly\".\"week_ending_date\" AS DATE) BETWEEN CAST('2026-04-01' AS DATE) AND CAST('2026-06-30' AS DATE)\n  GROUP BY\n    1\n)\nSELECT\n  \"region\",\n  \"brand_trx\" * 1.0 / NULLIF(\"trx\", 0) AS \"market_share\"\nFROM \"rx_weekly_agg\"\nORDER BY\n  \"region\"",
+   "explain": [
+    {
+     "label": "Measure",
+     "value": "TRx market share"
+    },
+    {
+     "label": "TRx market share means",
+     "value": "Glucavex TRx as a share of total market TRx"
+    },
+    {
+     "label": "Split by",
+     "value": "Region"
+    },
+    {
+     "label": "Period",
+     "value": "1 Apr 2026 to 30 Jun 2026"
+    }
+   ],
+   "headers": [
+    {
+     "label": "Region",
+     "kind": "text",
+     "measure": false
+    },
+    {
+     "label": "TRx market share",
+     "kind": "percent",
+     "measure": true
+    }
+   ],
+   "rows": [
+    [
+     "Northeast",
+     0.2524366471734893
+    ],
+    [
+     "Midwest",
+     0.21877205363443897
+    ],
+    [
+     "Southeast",
+     0.18028846153846154
+    ],
+    [
+     "South Central",
+     0.1483820047355959
+    ],
+    [
+     "West",
+     0.1251808972503618
+    ]
+   ],
+   "cells": [
+    [
+     "Northeast",
+     "25.2%"
+    ],
+    [
+     "Midwest",
+     "21.9%"
+    ],
+    [
+     "Southeast",
+     "18.0%"
+    ],
+    [
+     "South Central",
+     "14.8%"
+    ],
+    [
+     "West",
+     "12.5%"
+    ]
+   ],
+   "total_rows": 5,
+   "truncated": false,
+   "question": "What is Glucavex market share by region in Q2 2026?"
+  }
+ },
+ {
+  "question": "Show monthly Glucavex market share for 2025.",
+  "part": {
+   "role": "main",
+   "purpose": null,
+   "source": "semantic",
+   "assumptions": [],
+   "sql": "WITH \"rx_weekly_agg\" AS (\n  SELECT\n    CAST(DATE_TRUNC('MONTH', CAST(\"rx_weekly\".\"week_ending_date\" AS DATE)) AS DATE) AS metric_time,\n    SUM(\"rx_weekly\".\"trx\") FILTER(WHERE\n      \"product_master\".\"is_promoted_brand\" = 'Y') AS \"brand_trx\",\n    SUM(\"rx_weekly\".\"trx\") AS \"trx\"\n  FROM \"rx_weekly\"\n  JOIN \"product_master\"\n    ON \"rx_weekly\".\"product_id\" = \"product_master\".\"product_id\"\n  WHERE\n    CAST(\"rx_weekly\".\"week_ending_date\" AS DATE) BETWEEN CAST('2025-01-01' AS DATE) AND CAST('2025-12-31' AS DATE)\n  GROUP BY\n    1\n)\nSELECT\n  \"metric_time\",\n  \"brand_trx\" * 1.0 / NULLIF(\"trx\", 0) AS \"market_share\"\nFROM \"rx_weekly_agg\"\nORDER BY\n  \"metric_time\"",
+   "explain": [
+    {
+     "label": "Measure",
+     "value": "TRx market share"
+    },
+    {
+     "label": "TRx market share means",
+     "value": "Glucavex TRx as a share of total market TRx"
+    },
+    {
+     "label": "Period",
+     "value": "1 Jan 2025 to 31 Dec 2025, by month"
+    }
+   ],
+   "headers": [
+    {
+     "label": "Month",
+     "kind": "date",
+     "measure": false
+    },
+    {
+     "label": "TRx market share",
+     "kind": "percent",
+     "measure": true
+    }
+   ],
+   "rows": [
+    [
+     "2025-01-01",
+     0.11647058823529412
+    ],
+    [
+     "2025-02-01",
+     0.09694697375468667
+    ],
+    [
+     "2025-03-01",
+     0.10790190735694823
+    ],
+    [
+     "2025-04-01",
+     0.13001523616048755
+    ],
+    [
+     "2025-05-01",
+     0.11975308641975309
+    ],
+    [
+     "2025-06-01",
+     0.13654618473895583
+    ],
+    [
+     "2025-07-01",
+     0.1450419338924519
+    ],
+    [
+     "2025-08-01",
+     0.1377221324717286
+    ],
+    [
+     "2025-09-01",
+     0.15218370103556955
+    ],
+    [
+     "2025-10-01",
+     0.14790040876997398
+    ],
+    [
+     "2025-11-01",
+     0.15113471752776436
+    ],
+    [
+     "2025-12-01",
+     0.16724393864423553
+    ]
+   ],
+   "cells": [
+    [
+     "Jan 2025",
+     "11.6%"
+    ],
+    [
+     "Feb 2025",
+     "9.7%"
+    ],
+    [
+     "Mar 2025",
+     "10.8%"
+    ],
+    [
+     "Apr 2025",
+     "13.0%"
+    ],
+    [
+     "May 2025",
+     "12.0%"
+    ],
+    [
+     "Jun 2025",
+     "13.7%"
+    ],
+    [
+     "Jul 2025",
+     "14.5%"
+    ],
+    [
+     "Aug 2025",
+     "13.8%"
+    ],
+    [
+     "Sep 2025",
+     "15.2%"
+    ],
+    [
+     "Oct 2025",
+     "14.8%"
+    ],
+    [
+     "Nov 2025",
+     "15.1%"
+    ],
+    [
+     "Dec 2025",
+     "16.7%"
+    ]
+   ],
+   "total_rows": 12,
+   "truncated": false,
+   "question": "Show monthly Glucavex market share for 2025."
+  }
+ },
+ {
+  "question": "What was TRx by product in Q2 2026?",
+  "part": {
+   "role": "main",
+   "purpose": null,
+   "source": "semantic",
+   "assumptions": [],
+   "sql": "WITH \"rx_weekly_agg\" AS (\n  SELECT\n    \"product_master\".\"product_name\" AS \"product_name\",\n    SUM(\"rx_weekly\".\"trx\") AS \"trx\"\n  FROM \"rx_weekly\"\n  JOIN \"product_master\"\n    ON \"rx_weekly\".\"product_id\" = \"product_master\".\"product_id\"\n  WHERE\n    CAST(\"rx_weekly\".\"week_ending_date\" AS DATE) BETWEEN CAST('2026-04-01' AS DATE) AND CAST('2026-06-30' AS DATE)\n  GROUP BY\n    1\n)\nSELECT\n  \"product_name\",\n  \"trx\"\nFROM \"rx_weekly_agg\"\nORDER BY\n  \"product_name\"",
+   "explain": [
+    {
+     "label": "Measure",
+     "value": "TRx"
+    },
+    {
+     "label": "TRx means",
+     "value": "Total prescriptions (new + refills)"
+    },
+    {
+     "label": "Split by",
+     "value": "Product"
+    },
+    {
+     "label": "Period",
+     "value": "1 Apr 2026 to 30 Jun 2026"
+    }
+   ],
+   "headers": [
+    {
+     "label": "Product",
+     "kind": "text",
+     "measure": false
+    },
+    {
+     "label": "TRx",
+     "kind": "number",
+     "measure": true
+    }
+   ],
+   "rows": [
+    [
+     "Normaglyn",
+     1948
+    ],
+    [
+     "Dapravex",
+     1660
+    ],
+    [
+     "Sitrova",
+     1577
+    ],
+    [
+     "Glucavex",
+     1155
+    ]
+   ],
+   "cells": [
+    [
+     "Normaglyn",
+     "1,948"
+    ],
+    [
+     "Dapravex",
+     "1,660"
+    ],
+    [
+     "Sitrova",
+     "1,577"
+    ],
+    [
+     "Glucavex",
+     "1,155"
+    ]
+   ],
+   "total_rows": 4,
+   "truncated": false,
+   "question": "What was TRx by product in Q2 2026?"
+  }
+ }
+]

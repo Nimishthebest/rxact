@@ -66,7 +66,7 @@ export function Chat() {
 
   return (
     <div className="flex h-dvh max-md:flex-col">
-      <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4 md:hidden">
+      <header className="flex min-h-16 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 md:hidden">
         <a href="/" aria-label="Pharma Semantic SQL, home"><Mark /></a>
         {datasets && <select aria-label="Data" value={current} onChange={(e) => choose(e.target.value)} className="type-ui h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-semibold">
           {datasets.map((d) => <option key={d.name} value={d.name}>{title(d.name)}</option>)}
@@ -150,7 +150,7 @@ function Composer({ input, busy, analyst, setAnalyst, placeholder, onAsk, stop }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
           className="type-body block max-h-40 w-full resize-none bg-transparent px-2 py-1 outline-none placeholder:text-muted-foreground" />
-        <div className="mt-2 flex items-center justify-between gap-3">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
           <label className="type-ui flex min-h-10 cursor-pointer items-center gap-2 px-2">
             <input type="checkbox" checked={analyst} onChange={(e) => setAnalyst(e.target.checked)} className="size-4 shrink-0 accent-primary" />
             <span>Analyst mode <span className="type-small text-muted-foreground max-sm:hidden">adds up to two supporting views. A little slower.</span></span>

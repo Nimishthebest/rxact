@@ -1,44 +1,26 @@
 import type { ReactNode } from "react";
-import { Architecture } from "@/components/architecture";
+import { ArrowRight, Upload as UploadIcon } from "lucide-react";
 import { DitherCapsule } from "@/components/dither-capsule";
-import { HowItWorks } from "@/components/how-it-works";
+import { Demo } from "@/components/landing/demo";
+import { Halves } from "@/components/landing/halves";
+import { HowItWorks } from "@/components/landing/how-it-works";
+import { Privacy } from "@/components/landing/privacy";
+import { QUESTIONS, Scores } from "@/components/landing/scores";
+import { ThreeShares } from "@/components/landing/three-shares";
 import { Mark } from "@/components/mark";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { Button } from "@/components/ui/button";
 import { Upload } from "@/components/upload";
+import { chatUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const WRAP = "mx-auto w-full max-w-[1240px] px-4 sm:px-8";
 const TITLE = "type-title max-w-[17em] text-balance max-sm:text-[30px]";
+const LEAD = "type-lead mt-4 max-w-[42em] text-muted-foreground";
 
-function Split({ title, text, children }: { title: string; text: string[]; children: ReactNode }) {
-  return (
-    <div className={cn(WRAP, "grid items-center gap-8 py-16 md:grid-cols-2 md:gap-16 md:py-24")}>
-      <div className="grid gap-4"><h2 className={TITLE}>{title}</h2>{text.map((t) => <p key={t} className="type-body max-w-[34em]">{t}</p>)}</div>
-      {children}
-    </div>
-  );
-}
-
-/** Left half: how it goes today. Right half: what this does about it. */
-const HALVES = [
-  [["Every team has its own market share", "Sales, brand and finance bring three numbers to one meeting."], ["One definition, approved once", "Everyone’s answer comes from the same one."]],
-  [["Small questions wait for an analyst", "A simple “by region?” turns into a request in a queue."], ["Ask it in plain English", "Get the answer in a sentence, with a chart and the table."]],
-  [["You can’t tell where a number came from", "So someone rebuilds it in Excel to be sure."], ["Every answer shows its working", "The definition, the dates and the SQL, one click away."]],
-  [["AI sounds just as sure when it’s wrong", "A confident guess looks like a fact."], ["Guesses are labelled", "You see when AI wrote the SQL instead of your approved metrics."]],
-];
-
-// All three calculated from the diabetes sample data, Q2 2026.
-const SHARES = [
-  [18.2, "of all prescriptions in the market"],
-  [37.2, "of prescriptions in its own drug class"],
-  [49.8, "of prescriptions for patients new to a brand"],
-] as const;
-
-const QUESTIONS = 31;
-const SCORES = [
-  { label: "AI writing SQL on its own", right: 16, fill: "bg-chart-2" },
-  { label: "This system", right: 24, fill: "bg-chart-1" },
-];
+const Section = ({ id, tint, children }: { id?: string; tint?: boolean; children: ReactNode }) => (
+  <section id={id} className={cn(tint && "border-y bg-sidebar")}><div className={cn(WRAP, "py-16 md:py-28")}>{children}</div></section>
+);
 
 const STACK = [
   ["Claude Haiku", "Reads questions and writes answers"],
@@ -57,90 +39,79 @@ export function Landing() {
       <header className={cn(WRAP, "flex min-h-[68px] items-center gap-4 sm:gap-6")}>
         <a href="/" className="type-ui flex items-center gap-2 font-semibold whitespace-nowrap"><Mark />Pharma Semantic SQL</a>
         <nav aria-label="Sections" className="type-ui ml-auto flex gap-6 text-muted-foreground max-sm:hidden">
-          <a href="#why" className="py-2 hover:text-foreground">What it does</a>
+          <a href="#demo" className="py-2 hover:text-foreground">See it work</a>
+          <a href="#why" className="py-2 hover:text-foreground">Why</a>
           <a href="#how" className="py-2 hover:text-foreground">How it works</a>
           <a href="#stack" className="py-2 hover:text-foreground">Tech stack</a>
+          <a href="#privacy" className="py-2 hover:text-foreground">Privacy</a>
         </nav>
         <div className="max-sm:ml-auto"><ThemeToggle /></div>
       </header>
 
       <main>
         <section id="upload" className={cn(WRAP, "relative pt-8 pb-16")}>
-          <DitherCapsule className="absolute -top-10 -right-[120px] w-[220px] opacity-50 md:-right-[170px] md:w-[420px] xl:-top-5 xl:-right-[90px] xl:w-[640px] xl:opacity-100" />
+          <DitherCapsule className="absolute -top-[118px] -right-[122px] w-[200px] opacity-60 md:-right-[170px] md:w-[420px] xl:-top-5 xl:-right-[90px] xl:w-[640px] xl:opacity-100" />
           <div className="relative grid max-w-[660px] gap-6">
-            <h1 className="type-display max-w-[10.5em] text-balance max-sm:max-w-[7.2em] max-sm:text-[44px]">Upload your data here to get started</h1>
+            <h1 className="type-display max-w-[10.5em] text-balance max-sm:text-[clamp(30px,9.6vw,44px)]">Upload your data here to get started</h1>
             <p className="type-lead max-w-[33em] text-muted-foreground">Then ask it questions in plain English. Every number comes from a definition you approved, and you can always see the SQL.</p>
             <Upload />
           </div>
         </section>
 
-        <section id="why" className="border-y bg-sidebar">
-          <div className={cn(WRAP, "py-16 md:py-24")}>
-            <h2 className={cn(TITLE, "mx-auto text-center")}>Stop arguing about whose number is right</h2>
-            <div aria-hidden="true" className="type-subheading mt-12 grid grid-cols-2 gap-1.5 text-muted-foreground max-md:hidden"><p className="pl-10">Today</p><p className="pl-10">With this</p></div>
-            <ul className="mt-4 grid gap-4 max-md:mt-10">
-              {HALVES.map(([[problem, why], [answer, how]]) => (
-                <li key={problem} className="grid gap-1.5 md:grid-cols-2">
-                  <div className="grid content-center gap-1 border bg-background px-6 py-6 max-md:rounded-t-[28px] md:rounded-l-[64px] md:px-10 md:py-7"><h3 className="type-subheading"><span className="type-small block text-muted-foreground md:sr-only">Today</span>{problem}</h3><p className="type-body text-muted-foreground">{why}</p></div>
-                  <div className="grid content-center gap-1 bg-coral px-6 py-6 text-coral-foreground max-md:rounded-b-[28px] md:rounded-r-[64px] md:px-10 md:py-7"><h3 className="type-subheading"><span className="type-small block md:sr-only">With this</span>{answer}</h3><p className="type-body">{how}</p></div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
+        <Section id="demo" tint>
+          <h2 className={TITLE}>Ask a question, get a number you can check</h2>
+          <p className={LEAD}>Three questions on the diabetes sample data. Switch the chart, or open the SQL behind it.</p>
+          <Demo />
+        </Section>
 
-        <section>
-          <Split title="One question, three market shares" text={[
-            "All three numbers are correct for Glucavex in Q2 2026. They just define “market share” differently, which is how sales, brand and market access end up arguing.",
-            "Here you pick the definition once. Every answer uses it, and every answer shows it."]}>
-            <dl className="divide-y">
-              {SHARES.map(([share, of]) => (
-                <div key={share} className="grid grid-cols-[116px_1fr] items-center gap-4 py-6 sm:grid-cols-[150px_1fr]">
-                  <dt className="type-figure max-sm:text-[34px]">{share}%</dt>
-                  <dd className="type-ui"><span aria-hidden="true" className="mb-2 block h-3.5 rounded-r-sm bg-muted"><span className="block h-full rounded-r-[4px] bg-chart-1" style={{ width: `${share}%` }} /></span>{of}</dd>
-                </div>
-              ))}
-            </dl>
-          </Split>
-        </section>
+        <Section id="why">
+          <h2 className={cn(TITLE, "mx-auto text-center")}>Stop arguing about whose number is right</h2>
+          <Halves />
+        </Section>
 
-        <section>
-          <Split title={`Definitions took it from 16 right to 24, out of ${QUESTIONS}`} text={[
-            "The same 31 questions went to an AI writing SQL on its own and to this system. An answer counts only when the whole result matches one checked by hand.",
-            "Four of the seven misses are questions no definition covers. Those answers always carry a warning."]}>
-            <div className="grid gap-8">
-              {SCORES.map(({ label, right, fill }) => (
-                <div key={label} role="img" aria-label={`${label}: ${right} of ${QUESTIONS} right`}>
-                  <p className="type-ui flex items-baseline gap-3"><b className="type-figure">{right}</b>{label}</p>
-                  <div className="mt-3 grid grid-cols-[repeat(16,1fr)] gap-x-1.5 gap-y-2">
-                    {Array.from({ length: QUESTIONS }, (_, i) => <i key={i} className={cn("h-3 rounded-pill", i < right ? fill : "border bg-muted")} />)}
-                  </div>
-                </div>
-              ))}
-              <p className="type-small text-muted-foreground">Diabetes sample data, December 2026.</p>
+        <ThreeShares />
+
+        <Section>
+          <div className="grid items-center gap-12 md:grid-cols-2 md:gap-16">
+            <div className="grid gap-4">
+              <h2 className={TITLE}>Definitions took it from 16 right to 24, out of {QUESTIONS}</h2>
+              <p className="type-body max-w-[34em]">The same {QUESTIONS} questions went to an AI writing SQL on its own and to this system. An answer counts only when the whole result matches one checked by hand.</p>
+              <p className="type-body max-w-[34em]">Four of the seven misses are questions no definition covers. Those answers always carry a warning.</p>
             </div>
-          </Split>
-        </section>
-
-        <section id="how" className="border-y bg-sidebar">
-          <div className={cn(WRAP, "py-16 md:py-24")}>
-            <h2 className={TITLE}>AI reads the question. Code calculates the number.</h2>
-            <p className="type-lead mt-4 text-muted-foreground">Follow one real question through: “What is Glucavex market share by region in Q2 2026?”</p>
-            <HowItWorks />
+            <Scores />
           </div>
-        </section>
+        </Section>
 
-        <section id="stack">
-          <div className={cn(WRAP, "py-16 md:py-24")}>
-            <h2 className={TITLE}>What happens to every question</h2>
-            <p className="type-lead mt-4 max-w-[42em] text-muted-foreground">Your approved metrics come first. AI writes SQL only when none of them covers the question, and that SQL goes through the same checks.</p>
-            <Architecture />
-            <h3 className="type-heading mt-16">What it’s built with</h3>
-            <dl className="mt-4 grid gap-x-16 border-t md:grid-cols-2">
-              {STACK.map(([what, does]) => (
-                <div key={what} className="grid items-baseline gap-x-4 border-b py-3 sm:grid-cols-2"><dt className="type-subheading">{what}</dt><dd className="type-ui text-muted-foreground">{does}</dd></div>
-              ))}
-            </dl>
+        <Section id="how" tint>
+          <h2 className={TITLE}>AI reads, code calculates</h2>
+          <p className={LEAD}>Your approved metrics come first. AI writes SQL only when none of them covers the question, and that SQL goes through the same checks.</p>
+          <HowItWorks />
+        </Section>
+
+        <Section id="stack">
+          <h2 className={TITLE}>What it’s built with</h2>
+          <p className={LEAD}>One command runs the page, the API and the database on your own computer.</p>
+          <dl className="mt-10 grid gap-x-16 border-t md:grid-cols-2">
+            {STACK.map(([what, does]) => (
+              <div key={what} className="grid items-baseline gap-x-4 border-b py-4 sm:grid-cols-2"><dt className="type-subheading">{what}</dt><dd className="type-ui text-muted-foreground">{does}</dd></div>
+            ))}
+          </dl>
+        </Section>
+
+        <Section id="privacy" tint>
+          <h2 className={TITLE}>Know what leaves your computer</h2>
+          <p className={LEAD}>Results can contain rows from your data, so don’t upload anything that identifies a patient.</p>
+          <Privacy />
+        </Section>
+
+        <section className="relative overflow-hidden bg-stage text-stage-foreground">
+          <DitherCapsule className="absolute -right-24 -bottom-28 w-[300px] opacity-60 md:-top-24 md:right-0 md:bottom-auto md:w-[620px] md:opacity-100" />
+          <div className={cn(WRAP, "relative grid min-h-[440px] content-center justify-items-start gap-6 py-20 max-md:pb-56")}>
+            <h2 className="type-display max-w-[9em] text-balance max-sm:text-[40px]">Try it on your own numbers</h2>
+            <div className="flex flex-wrap gap-3">
+              <Button asChild variant="primary" size="lg" className="bg-coral text-coral-foreground hover:not-disabled:bg-coral/90"><a href="#upload"><UploadIcon aria-hidden="true" />Upload your data</a></Button>
+              <Button asChild size="lg" className="border-stage-muted bg-transparent hover:not-disabled:bg-stage-line hover:not-disabled:text-stage-foreground"><a href={chatUrl("diabetes")}>Open the sample chat<ArrowRight aria-hidden="true" /></a></Button>
+            </div>
           </div>
         </section>
       </main>
