@@ -44,6 +44,7 @@ src/pharmasql/            the application
   llm/analyst.py          analyst step: code triggers decide when; Sonnet proposes up to 2 follow-up questions
   llm/copilot.py          layer copilot: Sonnet drafts a semantic layer from the profile + open questions for a
                           person; code checks the draft against the data and sends problems back
+  llm/suggest.py          setup page: Haiku finishes the sentence while a person describes their data (Tab accepts)
   guardrails.py           hardens DuckDB: no file / network / ATTACH / COPY access, locked against SQL
   assistant.py            LangGraph pipeline: rewrite -> plan -> run -> [analyst -> follow_up] -> answer, or a fixed reply
   api.py                  FastAPI: the web page at /, /health, /datasets, /ask (the browser sends the chat's earlier turns)

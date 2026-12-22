@@ -76,6 +76,11 @@ and optional notes from the person.
    date ranges (what marks a row as current: an empty end date or a far-future date), which product
    is "ours", codes you cannot translate confidently, two columns that seem to mean the same thing,
    measures whose unit is unclear. Ask only what changes the numbers; 3 to 8 questions is typical.
+   With each question give the other likely answers, so the person can pick one instead of typing.
+   Write them like `assumed`: short, complete statements, with real values from the profile.
+   The person knows the business, not the database. Keep table names, column names, code and raw
+   placeholder values out of the question and the answers; `topic` is where you name the column.
+   Not "current when eff_to_dt = '2099-12-31'" but "A row is current when it has no real end date".
 
 ## Rules
 - Use only the tables and columns in the profile, with their exact names.
@@ -130,6 +135,8 @@ class OpenQuestion(BaseModel):
     topic: str = Field(description="What it is about, e.g. 'calls.call_status' or 'which brand is ours'")
     question: str = Field(description="The question for the person, in plain words")
     assumed: str = Field(description="What the draft assumes until the person answers")
+    other_answers: list[str] = Field(default_factory=list, description="1 to 3 other likely answers, each different from "
+                                                                       "`assumed`; empty when there are none")
 
 
 class LayerDraft(BaseModel):

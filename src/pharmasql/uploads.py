@@ -13,7 +13,8 @@ Everything about one dataset lives in data/uploads/<name>/ (gitignored): files/,
 So it survives a restart, and deleting the folder removes the dataset completely.
 
 What leaves the machine: drafting sends column names, value ranges and frequent values of short columns
-to the model (see copilot.py), never whole rows. Approving sends nothing.
+to the model (see copilot.py), never whole rows. Suggestions while typing send the same, plus the text
+being typed. Approving sends nothing.
 """
 
 from __future__ import annotations
@@ -38,7 +39,8 @@ from pharmasql.guardrails import harden_connection
 from pharmasql.ingest import LoadReport, connect, load_files, profile_dataset
 from pharmasql.ingest.profiler import DatasetProfile
 from pharmasql.llm.answer import format_value
-from pharmasql.llm.copilot import Copilot, DraftResult, check_draft
+from pharmasql.llm.copilot import Copilot, DraftResult, check_draft, describe_profile
+from pharmasql.llm.suggest import Suggester
 from pharmasql.semantic import SemanticLayer, SemanticQuery
 
 log = logging.getLogger("pharmasql.uploads")
@@ -89,6 +91,7 @@ class QuestionOut(BaseModel):
     topic: str
     question: str
     assumed: str
+    other_answers: list[str] = []
 
 
 class Review(BaseModel):
@@ -116,6 +119,14 @@ class MetricEdit(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     description: str = Field("", max_length=600)
     keep: bool = True
+
+
+class SuggestRequest(BaseModel):
+    """The text being typed in one box of the setup page."""
+
+    box: Literal["notes", "meaning", "answer"]
+    about: str = Field("", max_length=600, description="meaning: the metric's name; answer: the question")
+    text: str = Field(max_length=4000)
 
 
 # ---- one dataset --------------------------------------------------------------------------------
@@ -213,9 +224,10 @@ def apply_edits(layer: SemanticLayer, edits: list[MetricEdit]) -> str:
 
 class Uploads:
     def __init__(self, root: Path, copilot: Callable[[], Copilot],
-                 assistant: Callable[[duckdb.DuckDBPyConnection, SemanticLayer], Any]):
-        """root: the folder holding one folder per dataset. copilot / assistant: built when first needed."""
-        self.root, self.copilot, self.assistant = root, copilot, assistant
+                 assistant: Callable[[duckdb.DuckDBPyConnection, SemanticLayer], Any],
+                 suggester: Callable[[], Suggester] | None = None):
+        """root: the folder holding one folder per dataset. The others are built when first needed."""
+        self.root, self.copilot, self.assistant, self.suggester = root, copilot, assistant, suggester
         self._open: dict[str, Upload] = {}
         self._lock = threading.Lock()
 
@@ -326,6 +338,28 @@ class Uploads:
             else:
                 up.error = "Drafting the definitions didn't work. Try again; the server log has the details."
                 up.status = "failed"
+
+    def suggest(self, up: Upload, req: SuggestRequest) -> str:
+        """How the text being typed could go on. "" when there is nothing to suggest, or when it fails:
+        the page works the same without it."""
+        if self.suggester is None:
+            return ""
+        purpose = "Notes about the data: anything the files don't say"
+        if req.box == "answer":
+            purpose = f"The answer to this question about the data: {req.about}"
+        elif req.box == "meaning":
+            metric = next((m for m in up.review.metrics if m.name == req.about), None) if up.review else None
+            if metric is None:
+                return ""
+            formula = metric.formula
+            for t in metric.tables:                          # the meaning is for people, who don't know the tables
+                formula = formula.replace(f" in {t}", "")
+            purpose = f"What the metric '{metric.label}' means. It is calculated as: {formula}"
+        try:
+            return self.suggester().suggest(describe_profile(up.profile, up.report), purpose, req.text)
+        except Exception as e:  # noqa: BLE001 - never worth an error on the page
+            log.warning("no suggestion (%s): %s", up.name, type(e).__name__)
+            return ""
 
     def approve(self, up: Upload, edits: list[MetricEdit], layer_yaml: str | None = None) -> Any:
         """Apply the edits (or take the person's own YAML), check it against the data, save it.

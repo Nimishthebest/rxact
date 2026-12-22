@@ -7,4 +7,5 @@ jobs:
   sql_fallback: claude-sonnet-5-5      # LLM-written SQL for questions the compiler can't express
   analyst: claude-sonnet-5-5           # proposes up to 2 follow-up questions when code triggers fire (hard questions only)
   copilot: claude-sonnet-5-5           # draft the semantic layer (once per dataset)
+  suggest: claude-haiku-5-5            # finishes the sentence while a person describes their data (setup page)
   judge: claude-sonnet-5-5             # eval judge; swap to another provider later to avoid self-grading

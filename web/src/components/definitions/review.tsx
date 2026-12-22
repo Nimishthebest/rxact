@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowLeft, ArrowRight, Search } from "lucide-react";
+import { Autofill } from "@/components/definitions/autofill";
 import { Caution, Columns, count, DefinitionFile, useWork, withEdit, type Edits } from "@/components/definitions/parts";
+import { Questions, type Answers } from "@/components/definitions/questions";
 import { Mark } from "@/components/mark";
 import { Problem } from "@/components/problem";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
-import { Input, Textarea } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { title, type Metric, type MetricEdit, type Question, type Review, type Table, type Upload } from "@/lib/api";
 import { cn } from "@/lib/utils";
-
-/** Only the answers they changed, by question. */
-export type Answers = Record<string, string>;
 
 type Selected = { kind: "metric" | "table"; name: string } | { kind: "questions" | "splits" | "notes" | "file" };
 type EditedMetric = Metric & { keep: boolean; edited: boolean; tables: string[]; parts: (string | { name: string })[] };
@@ -89,9 +88,10 @@ export function ReviewScreen({ upload, review, edits, setEdits, answers, setAnsw
         <main ref={panel} tabIndex={-1} className={cn("min-w-0 flex-1 overflow-y-auto px-4 py-6 outline-none sm:px-8 md:py-10", !open && "max-md:hidden")}>
           <Button variant="ghost" className="mb-4 -ml-3 md:hidden" onClick={() => setOpen(false)}><ArrowLeft aria-hidden="true" />All definitions</Button>
           <div className="mx-auto grid max-w-[720px] gap-8">
-            {metric && <MetricPanel key={metric.name} metric={metric} all={metrics} problems={review.problems} edit={(c) => edit(metric.name, c)} select={select} />}
+            {metric && <MetricPanel key={metric.name} dataset={upload.name} metric={metric} all={metrics} problems={review.problems} edit={(c) => edit(metric.name, c)} select={select} />}
             {table && <TablePanel table={table} joins={upload.joins} metrics={metrics.filter((m) => m.tables.includes(table.name))} select={select} />}
-            {selected.kind === "questions" && <Questions questions={review.questions} error={upload.error} {...{ answers, setAnswers, onDraft }} />}
+            {selected.kind === "questions" && <Questions dataset={upload.name} questions={review.questions} error={upload.error} {...{ answers, setAnswers, onDraft }}
+              onDone={() => (metrics.length ? select({ kind: "metric", name: metrics[0].name }) : setOpen(false))} />}
             {selected.kind === "splits" && (
               <Panel heading="Ways to split and filter" text="People can ask for any metric by these, such as “by region” or “only commercial plans”.">
                 <ul className="divide-y">{review.dimensions.map((d) => (
@@ -185,8 +185,8 @@ const Notes = ({ heading, items }: { heading: string; items: string[] }) => item
 
 const LINK = "font-semibold underline decoration-input underline-offset-4 hover:decoration-current";
 
-function MetricPanel({ metric: m, all, problems, edit, select }: {
-  metric: EditedMetric; all: EditedMetric[]; problems: string[]; edit: (change: Edits[string]) => void; select: (s: Selected) => void;
+function MetricPanel({ dataset, metric: m, all, problems, edit, select }: {
+  dataset: string; metric: EditedMetric; all: EditedMetric[]; problems: string[]; edit: (change: Edits[string]) => void; select: (s: Selected) => void;
 }) {
   const label = (name: string) => all.find((x) => x.name === name)?.label || name;
   if (!m.keep) {
@@ -209,8 +209,8 @@ function MetricPanel({ metric: m, all, problems, edit, select }: {
       {m.total === null && <Caution>{["This doesn’t run on your data yet. Remove it, or fix it in the full definition file.", ...about].join("\n")}</Caution>}
       <div className="grid gap-2">
         <label htmlFor="meaning" className="type-ui font-semibold">What it means</label>
-        <Textarea id="meaning" rows={4} maxLength={600} value={m.description} placeholder="What does this mean to your team?" aria-describedby="meaning-hint" className="type-body" onChange={(e) => edit({ description: e.target.value })} />
-        <p id="meaning-hint" className="type-small text-muted-foreground">The AI reads this to decide when a question is about this metric.</p>
+        <Autofill id="meaning" dataset={dataset} box="meaning" about={m.name} rows={4} maxLength={600} value={m.description} onChange={(text) => edit({ description: text })}
+          placeholder="What does this mean to your team?" hint="The AI reads this to decide when a question is about this metric." />
       </div>
       <div className="grid gap-2">
         <h2 className="type-ui font-semibold">How it is calculated</h2>
@@ -235,31 +235,6 @@ function TablePanel({ table: t, metrics, joins, select }: { table: Table; metric
       </section>
       <section className="grid gap-3"><h2 className="type-subheading">Columns</h2><Columns table={t} /></section>
       <Notes heading="Links to other tables" items={links} />
-    </Panel>
-  );
-}
-
-function Questions({ questions, answers, setAnswers, error, onDraft }: {
-  questions: Question[]; answers: Answers; setAnswers: Dispatch<SetStateAction<Answers>>; error: string | null;
-  onDraft: (body: { answers: Question[] }) => Promise<void>;
-}) {
-  const { working, problem, run } = useWork();
-  const shown = problem || error;
-  const answer = (q: Question, text: string) => setAnswers(({ [q.question]: _, ...others }) => (text === q.assumed ? others : { ...others, [q.question]: text }));
-  return (
-    <Panel heading={`${count(questions.length, "question")} only you can answer`} text="Each box shows what the draft assumes. Leave it if that’s right.">
-      {questions.map((q, i) => (
-        <div key={q.question} className="grid gap-2">
-          <label htmlFor={`q${i}`} className="type-subheading">{q.question}</label>
-          <Textarea id={`q${i}`} rows={3} className="type-body" value={answers[q.question] ?? q.assumed} onChange={(e) => answer(q, e.target.value)} />
-        </div>
-      ))}
-      {shown && <Problem>{shown}</Problem>}
-      <div className="grid justify-items-start gap-2">
-        <Button variant="outline" disabled={working || !questions.some((q) => q.question in answers)}
-          onClick={() => run(() => onDraft({ answers: questions.map((q) => ({ ...q, assumed: (answers[q.question] ?? q.assumed).trim() })) }))}>Update the definitions with my answers</Button>
-        <p className="type-small text-muted-foreground">Claude rewrites the draft, which takes a minute or two. Names and meanings you edited are kept.</p>
-      </div>
     </Panel>
   );
 }

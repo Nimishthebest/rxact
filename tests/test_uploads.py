@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage
 from pharmasql.api import DatasetSource, create_app
 from pharmasql.ingest import connect, load_files
 from pharmasql.llm.copilot import Copilot, LayerDraft, OpenQuestion
+from pharmasql.llm.suggest import Suggester
 from pharmasql.semantic import SemanticLayer
 from pharmasql.uploads import Uploads
 
@@ -69,7 +70,7 @@ class Scripted:
 
 def drafted(text=LAYER) -> LayerDraft:
     return LayerDraft(layer_yaml=text, left_out=[], open_questions=[
-        OpenQuestion(topic="brand", question="Which brand is yours?", assumed="Onca")])
+        OpenQuestion(topic="brand", question="Which brand is yours?", assumed="Onca", other_answers=["Rival"])])
 
 
 class ReadyAssistant:
@@ -113,6 +114,7 @@ def test_from_files_to_a_dataset_you_can_ask(make, tmp_path):
     assert client.post("/uploads/oncology_2026/draft", json={"notes": "Onca is ours."}).status_code == 202
     body = wait(client)
     assert body["status"] == "review" and "Onca is ours." in model.prompts[0]
+    assert body["review"]["questions"][0]["other_answers"] == ["Rival"]
     metrics = {m["name"]: m for m in body["review"]["metrics"]}
     assert metrics["trx"]["total"] == "200" and metrics["share"]["total"] == "65.0%"
     assert metrics["brand_trx"]["formula"] == "Sum of trx in sales, only where it is our brand"
@@ -153,6 +155,68 @@ def test_answers_go_into_the_next_draft_and_a_failed_one_keeps_the_earlier(make)
     client.post("/uploads/oncology_2026/draft", json={"answers": [answer]})
     body = wait(client)
     assert body["status"] == "review" and "earlier ones" in body["error"] and "sk-ant" not in str(body)
+
+
+class Typist:
+    """Plays the suggestion model: continues the typed text, or raises."""
+
+    def __init__(self, reply):
+        self.reply, self.seen = reply, []
+
+    def invoke(self, messages):
+        self.seen.append((messages[0].content[0]["text"], messages[1].content))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return AIMessage(content=self.reply)
+
+
+def test_typing_gets_a_suggestion_made_from_the_data(tmp_path):
+    typist = Typist("Our brand is Onca.")
+    client = TestClient(create_app([], uploads=Uploads(tmp_path, lambda: Copilot(Scripted(drafted())), ReadyAssistant,
+                                                       lambda: Suggester(typist))))
+    send(client)
+
+    def suggest(**body):
+        return client.post("/uploads/oncology_2026/suggest", json=body)
+
+    assert suggest(box="notes", text="Our brand is").json() == {"text": " Onca."}
+    facts, asked = typist.seen[0]
+    assert "Onca, Rival" in facts and asked.endswith("Our brand is")
+    assert suggest(box="meaning", about="trx", text="Our brand is").json() == {"text": ""}       # nothing drafted yet
+    client.post("/uploads/oncology_2026/draft", json={})
+    wait(client)
+    assert suggest(box="meaning", about="share", text="Our brand is").json() == {"text": " Onca."}
+    assert "'Onca share'" in typist.seen[-1][1] and "Onca TRx divided by TRx" in typist.seen[-1][1]
+    suggest(box="answer", about="Which brand is yours?", text="Our brand is")
+    assert "Which brand is yours?" in typist.seen[-1][1]
+    typist.reply = RuntimeError("secret sk-ant-123")                                            # never an error on the page
+    assert suggest(box="notes", text="Our brand is").json() == {"text": ""}
+    assert client.post("/uploads/nope/suggest", json={"box": "notes", "text": "Our brand"}).status_code == 404
+
+
+@pytest.mark.parametrize("typed, reply, added", [
+    ("Our brand is", "Our brand is Onca.", " Onca."),
+    ("Our brand is ", "Our brand is Onca.", "Onca."),
+    ("Total presc", "Total prescriptions, new and refills.", "riptions, new and refills."),
+    ("Our brand is", "Our brand is", ""),                       # nothing to add
+    ("Our brand is", "Our Brand is Onca.", ""),                 # changed the person's words
+    ("Our brand is", "Sure! Our brand is Onca.", ""),           # a remark
+    ("Our brand is", "Our brand is Onca.\n\nNote: I assumed", " Onca."),
+    ("Our brand is On", "Our brand is On**ca**.", "ca."),
+    ("Total scripts", "Total scripts from rx_weekly.", ""),     # a raw table name
+    ("Onca launched in", "Onca launched in 2020.", ""),         # a fact it can't know
+    ("Our brand is", "Our brand is Onca, as the data shows.", ""),
+    ("Our brand is", "Our brand is " + "very " * 30, ""),
+    ("ab", "abc", ""),                                          # too short to ask about
+])
+def test_a_suggestion_only_ever_continues_what_was_typed(typed, reply, added):
+    assert Suggester(Typist(reply)).suggest("facts", "notes", typed) == added
+
+
+def test_a_long_text_is_continued_from_its_end():
+    typist = Typist("")
+    Suggester(typist).suggest("facts", "notes", "word " * 500 + "the end")
+    assert len(typist.seen[0][1]) < 700 and typist.seen[0][1].endswith("the end")
 
 
 def test_progress_while_drafting_and_no_second_draft_at_once(make):

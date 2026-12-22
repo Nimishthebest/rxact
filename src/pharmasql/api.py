@@ -11,6 +11,7 @@ Endpoints
   POST /uploads                  files -> a new dataset, loaded and profiled (uploads.py)
   GET  /uploads/{name}           where it stands; the setup page polls this while definitions are drafted
   POST /uploads/{name}/draft     start the copilot {notes, answers}
+  POST /uploads/{name}/suggest   {box, about, text} -> how the text being typed could go on
   POST /uploads/{name}/approve   {metrics: edits} or {layer_yaml}: check, save, open for questions
   GET  /datasets/{name}/definitions    the definitions in use: every metric, its formula and its total
   POST /datasets/{name}/definitions    change them, same body and checks as approve; uploaded datasets only
@@ -44,6 +45,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -58,8 +60,8 @@ from pharmasql.display import Column, Fact, describe_columns, example_questions,
 from pharmasql.evals import QueryResult
 from pharmasql.llm.answer import ranked_rows
 from pharmasql.llm.rewrite import MAX_TURNS, Turn
-from pharmasql.uploads import (MAX_BYTES, Definitions, MetricEdit, QuestionOut, UploadError, UploadOut, Uploads,
-                               describe_layer, to_yaml)
+from pharmasql.uploads import (MAX_BYTES, Definitions, MetricEdit, QuestionOut, SuggestRequest, UploadError, UploadOut,
+                               Uploads, describe_layer, to_yaml)
 
 log = logging.getLogger("pharmasql.api")
 
@@ -141,8 +143,12 @@ def source_on_disk(name: str, data_dir: Path, layer_path: Path) -> DatasetSource
 def default_uploads() -> Uploads:
     from pharmasql.config import ROOT, chat_model
     from pharmasql.llm.copilot import Copilot
+    from pharmasql.llm.suggest import Suggester
 
-    return Uploads(ROOT / "data" / "uploads", lambda: Copilot(chat_model("copilot", max_tokens=32_000)), build_assistant)
+    return Uploads(ROOT / "data" / "uploads", lambda: Copilot(chat_model("copilot", max_tokens=32_000)), build_assistant,
+                   # one model for all, so its connection stays open; a late suggestion is worthless: no thinking, no retries
+                   cache(lambda: Suggester(chat_model("suggest", max_tokens=400, timeout=8, max_retries=0,
+                                                      thinking={"type": "disabled"}))))
 
 
 # ---- request / response -------------------------------------------------------------------------
@@ -389,6 +395,10 @@ def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[s
             except UploadError as e:
                 raise HTTPException(409, str(e)) from None
             return up.out()
+
+        @app.post("/uploads/{name}/suggest")
+        def suggest(name: str, req: SuggestRequest) -> dict[str, str]:
+            return {"text": uploads.suggest(find(name), req)}
 
         @app.post("/uploads/{name}/approve", response_model=UploadOut)
         def approve(name: str, req: ApproveRequest) -> UploadOut:

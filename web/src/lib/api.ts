@@ -5,7 +5,7 @@ export interface Dataset { name: string; description: string; loaded: boolean; u
 export interface Table { name: string; source: string; rows: number; notes: string[]; columns: { name: string; role: string; examples: string[] }[] }
 /** total: its value over all the data; null = it doesn't run. */
 export interface Metric { name: string; label: string; description: string; formula: string; total: string | null; tables: string[] }
-export interface Question { topic: string; question: string; assumed: string }
+export interface Question { topic: string; question: string; assumed: string; other_answers: string[] }
 export interface Review {
   metrics: Metric[]; questions: Question[]; layer_yaml: string;
   dimensions: { label: string; description: string; values: string[] }[];
@@ -49,6 +49,11 @@ export const getUpload = (name: string) => call<Upload>(uploadPath(name));
 
 /** Starts the draft in the background; the definitions page follows its progress. */
 export const startDraft = (name: string, body: { notes?: string; answers?: Question[] }) => post<Upload>(`${uploadPath(name)}/draft`, body);
+
+/** How the text being typed could go on; "" = nothing to suggest. about: the metric's name, or the question. */
+export type SuggestBox = "notes" | "meaning" | "answer";
+export const suggest = (name: string, body: { box: SuggestBox; about: string; text: string }, signal: AbortSignal) =>
+  post<{ text: string }>(`${uploadPath(name)}/suggest`, body, signal);
 
 /** Checks the definitions against the data and saves them. Metrics not listed stay as drafted. */
 export const approve = (name: string, body: { metrics: MetricEdit[] } | { layer_yaml: string }) => post<unknown>(`${uploadPath(name)}/approve`, body);
