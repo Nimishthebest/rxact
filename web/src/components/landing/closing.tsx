@@ -3,7 +3,7 @@ import { Title } from "@/components/landing/title";
 import { Button } from "@/components/ui/button";
 import { chatUrl } from "@/lib/api";
 
-const CODE = "https://github.com/Nimishthebest/pharma-semantic-sql";
+const CODE = "https://github.com/Nimishthebest/rxact";
 
 /** Who made it and where to look next. The capsule comes back, its halves closing as the page ends. */
 export function Closing() {

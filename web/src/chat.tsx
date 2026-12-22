@@ -68,7 +68,7 @@ export function Chat() {
   return (
     <div className="flex h-dvh max-md:flex-col">
       <header className="flex min-h-16 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 md:hidden">
-        <a href="/" aria-label="Pharma Semantic SQL, home"><Mark /></a>
+        <a href="/" aria-label="Rxact, home"><Mark /></a>
         {datasets && <select aria-label="Data" value={current} onChange={(e) => choose(e.target.value)} className="type-ui h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-semibold">
           {datasets.map((d) => <option key={d.name} value={d.name}>{title(d.name)}</option>)}
         </select>}
@@ -78,7 +78,7 @@ export function Chat() {
       </header>
 
       <aside className="flex w-[280px] shrink-0 flex-col border-r bg-sidebar max-md:hidden">
-        <a href="/" className="type-ui flex h-16 shrink-0 items-center gap-2 px-5 font-semibold"><Mark />Pharma Semantic SQL</a>
+        <a href="/" className="type-ui flex h-16 shrink-0 items-center gap-2 px-5 font-semibold"><Mark />Rxact</a>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
           {turns.length > 0 && <Button className="mt-1 mb-3 w-full" onClick={newChat}><Plus aria-hidden="true" />New chat</Button>}
           <nav aria-labelledby="data-label">

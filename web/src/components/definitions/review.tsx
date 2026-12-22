@@ -73,7 +73,7 @@ export function ReviewScreen({ upload, review, edits, setEdits, answers, setAnsw
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex h-16 shrink-0 items-center gap-3 border-b px-4">
-        <a href="/" aria-label="Pharma Semantic SQL, home" className="type-ui flex items-center gap-2 font-semibold whitespace-nowrap"><Mark /><span className="max-md:hidden">Pharma Semantic SQL</span></a>
+        <a href="/" aria-label="Rxact, home" className="type-ui flex items-center gap-2 font-semibold whitespace-nowrap"><Mark /><span className="max-md:hidden">Rxact</span></a>
         <p className="type-ui min-w-0 truncate text-muted-foreground">{title(upload.name)}</p>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <ThemeToggle />

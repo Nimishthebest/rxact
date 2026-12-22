@@ -72,7 +72,7 @@ def test_pretty_sql_never_breaks_what_it_cannot_read():
 def test_the_page_is_served_beside_the_api():
     client = TestClient(create_app([DatasetSource("diabetes", ROOT / "semantic_layers" / "diabetes.yaml", lambda: None)]))
     page = client.get("/")
-    assert page.status_code == 200 and "Pharma Semantic SQL" in page.text and page.headers["cache-control"] == "no-cache"
+    assert page.status_code == 200 and "Rxact" in page.text and page.headers["cache-control"] == "no-cache"
     assert "script-src 'self'" in page.text                           # nothing from other sites can run
     for page in ("index", "chat", "setup"):                           # every file a page names is there
         text = client.get(f"/{page}.html").text

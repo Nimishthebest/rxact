@@ -5,7 +5,7 @@ import { Closing } from "@/components/landing/closing";
 import { Dots } from "@/components/landing/dots/dots";
 import { HeroFigures } from "@/components/landing/hero-figures";
 import { Prescriptions } from "@/components/landing/prescriptions";
-import { QUESTIONS, Scores } from "@/components/landing/scores";
+import { ALONE, BOTH, QUESTIONS, Scores } from "@/components/landing/scores";
 import { Title } from "@/components/landing/title";
 import { Mark } from "@/components/mark";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -25,7 +25,7 @@ export function Landing() {
     <div className="relative overflow-x-clip">
       <Dots />
       <header className={cn(WRAP, "absolute inset-x-0 top-0 z-10 flex min-h-[72px] items-center gap-4 sm:gap-8")}>
-        <a href="/" className="type-ui flex items-center gap-2 text-[17px] font-semibold whitespace-nowrap"><Mark />Pharma Semantic SQL</a>
+        <a href="/" className="type-ui flex items-center gap-2 text-[17px] font-semibold whitespace-nowrap"><Mark />Rxact</a>
         <nav aria-label="Sections" className="type-ui ml-auto flex gap-8 max-sm:hidden">
           <a href="#project" className="py-2 hover:text-primary">Project</a>
           <a href="#architecture" className="py-2 hover:text-primary">Architecture</a>
@@ -54,11 +54,12 @@ export function Landing() {
         <section className="bg-coral text-coral-foreground">
           <div className={cn(WRAP, "relative z-2 py-20 md:py-32")}>
             <div className="grid items-end gap-x-16 gap-y-5 md:grid-cols-[3fr_2fr]">
-              <Title className={TITLE}>{"All 24 everyday questions right.\nAI alone missed 5."}</Title>
+              <Title className={TITLE}>{`${BOTH}% accurate.\nGenAI alone: ${ALONE}%.`}</Title>
               <p className="type-body">We gave the same {QUESTIONS} questions to an AI writing SQL on its own and to this system, one run each. An answer counts only when the whole result matches the checked one, or when it rightly asks back.</p>
             </div>
             <Scores />
-            <p className="type-ui mt-10 max-w-[62em] font-normal">On harder questions the two are nearly level: the gain comes from definitions. Another 5 questions have no single number to check, and this system asked back or declined on 4 of them. Diabetes sample data, December 2026.</p>
+            <p className="mt-12 text-[clamp(24px,3.3vw,46px)] leading-tight font-[650] tracking-[-0.03em] text-balance">AI is an assistant to the analytics stack, not a replacement.</p>
+            <p className="type-ui mt-6 max-w-[62em] font-normal">24 everyday questions and 21 harder ones. On harder questions the two are nearly level: the gain comes from definitions. Another 5 questions have no single number to check, and this system asked back or declined on 4 of them. Diabetes sample data, December 2026.</p>
           </div>
         </section>
 

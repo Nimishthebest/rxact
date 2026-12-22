@@ -84,7 +84,7 @@ function Plain({ children }: { children: React.ReactNode }) {
   return (
     <>
       <header className="flex h-16 items-center gap-3 border-b px-4 sm:px-6">
-        <a href="/" className="type-ui flex items-center gap-2 font-semibold whitespace-nowrap"><Mark />Pharma Semantic SQL</a>
+        <a href="/" className="type-ui flex items-center gap-2 font-semibold whitespace-nowrap"><Mark />Rxact</a>
         <p className="type-ui min-w-0 truncate text-muted-foreground max-sm:hidden">{title(NAME)}</p>
         <div className="ml-auto"><ThemeToggle /></div>
       </header>

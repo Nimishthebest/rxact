@@ -1,6 +1,6 @@
-# Pharma Semantic SQL
+# Rxact
 
-**The compiler writes the SQL. GenAI is the backup.**
+**Rx + exact. The compiler writes the SQL. GenAI is the backup.**
 
 Ask about prescriptions, payers and rep calls in plain English, and get a number you can check. Upload Excel or CSV
 files, approve what each metric means, then chat with your data.
@@ -28,11 +28,13 @@ and may guess differently next time. Here your team approves one definition, and
 
 Tested on 50 questions about the diabetes sample data, one run each. 45 of them have a number to check:
 
-| | AI writing SQL on its own (Claude Sonnet) | This system |
-|---|---|---|
-| 24 everyday questions | 19 | **24** |
-| 21 harder questions | 13 | 14 |
-| **Total of 45** | 32 | **38** |
+| Right answers | GenAI SQL alone (Claude Sonnet) | Compiler, with GenAI as fallback | Gain in points |
+|---|---|---|---|
+| Everyday questions (24) | 79% | **100%** | +21 |
+| Harder questions (21) | 62% | **67%** | +5 |
+| **Overall accuracy (45)** | 71% | **84%** | **+13** |
+
+**AI is an assistant to the analytics stack, not a replacement.**
 
 The gain comes from definitions, not from better SQL. Asked for Glucavex market share in Q2 2026, AI on its own compared
 it only with its own drug class and said 37.2%; the approved definition gives 18.2%. On harder questions the two are

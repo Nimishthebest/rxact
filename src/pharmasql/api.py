@@ -286,7 +286,7 @@ def create_app(sources: list[DatasetSource] | None = None, extra_origins: list[s
         own.add(found[0])
         datasets[found[0]] = source_on_disk(*found)
 
-    app = FastAPI(title="pharma-semantic-sql", version="0.1.0",
+    app = FastAPI(title="Rxact", version="0.1.0",
                   description="Governed text-to-SQL for pharma commercial data. Local only: no authentication yet.")
     origin_regex = f"^{LOCAL_ORIGINS}$"
     app.add_middleware(CORSMiddleware, allow_origin_regex=origin_regex, allow_origins=extra_origins or [],

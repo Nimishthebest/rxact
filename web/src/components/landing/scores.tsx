@@ -1,36 +1,41 @@
-import type { CSSProperties } from "react";
-import { useSeen } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 // One run each of evals/golden/diabetes.yaml on 22 December 2026: right answers among everyday (S) and harder (H, F) questions.
-const GROUPS = [["everyday", 24], ["harder", 21]] as const;
-const SCORES = [["AI writing SQL on its own", [19, 13]], ["This system", [24, 14]]] as const;
-export const QUESTIONS = GROUPS[0][1] + GROUPS[1][1];
+const GROUPS = [["Everyday questions", 24, 19, 24], ["Harder questions", 21, 13, 14]] as const;
+const sum = (i: 1 | 2 | 3) => GROUPS[0][i] + GROUPS[1][i];
+const ROWS = [...GROUPS, ["Overall accuracy", sum(1), sum(2), sum(3)] as const];
+const percent = (right: number, of: number) => Math.round((100 * right) / of);
+export const QUESTIONS = sum(1), ALONE = percent(sum(2), QUESTIONS), BOTH = percent(sum(3), QUESTIONS);
 
-/** One capsule per test question, standing in a row: filled when the answer was right. */
+const CELL = "px-2 text-right sm:px-6 lg:px-10", OURS = "bg-stage text-stage-foreground";
+
+/** How often each way of writing SQL was right. Our column is one dark panel through the table. */
 export function Scores() {
-  const [ref, seen] = useSeen<HTMLDivElement>("-20%");
   return (
-    <div ref={ref} className="mt-12 grid gap-12 md:mt-16 md:gap-14">
-      {SCORES.map(([label, right], row) => (
-        <div key={label} role="img" aria-label={`${label}: ${right[0] + right[1]} of ${QUESTIONS} right. ${GROUPS.map(([name, all], g) => `${right[g]} of ${all} ${name}`).join(", ")}.`} className="grid items-end gap-x-10 gap-y-5 md:grid-cols-[210px_1fr]">
-          <p className="flex items-baseline gap-4 md:block"><b className="block text-[clamp(76px,10vw,136px)] leading-[0.85] tracking-[-0.055em]">{right[0] + right[1]}</b><span className="type-ui mt-3 block">{label}</span></p>
-          <div className="grid gap-x-8 gap-y-6 md:grid-cols-[24fr_21fr]">
-            {GROUPS.map(([name, all], g) => (
-              <div key={name} className="grid gap-3">
-                <div style={{ "--n": all } as CSSProperties} className="grid grid-cols-12 gap-x-[5px] gap-y-2 md:grid-cols-[repeat(var(--n),1fr)]">
-                  {Array.from({ length: all }, (_, i) => (
-                    <i key={i} className="h-12 overflow-hidden rounded-pill border-[1.5px] border-coral-foreground/45 md:h-[clamp(96px,11vw,148px)]">
-                      {i < right[g] && <i className={cn("stand-up block size-full bg-coral-foreground", seen && "in")} style={{ transitionDelay: `${row * 260 + (g * GROUPS[0][1] + i) * 24}ms` }} />}
-                    </i>
-                  ))}
-                </div>
-                <p className="type-ui"><b>{right[g]} of {all}</b> {name}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
+    <table className="mt-12 w-full border-separate border-spacing-0 md:mt-16">
+      <caption className="sr-only">Share of right answers out of {QUESTIONS} test questions</caption>
+      <thead className="type-ui align-middle">
+        <tr>
+          <td />
+          <th scope="col" className={cn(CELL, "py-5 font-semibold")}>GenAI SQL alone</th>
+          <th scope="col" className={cn(CELL, OURS, "rounded-t-[20px] py-5 font-semibold sm:rounded-t-[32px]")}>Compiler, with GenAI <br className="max-sm:hidden" />as fallback</th>
+          <th scope="col" className="py-5 pl-2 text-right font-semibold">Gain in points</th>
+        </tr>
+      </thead>
+      <tbody>
+        {ROWS.map(([name, of, alone, both], i) => {
+          const total = i === GROUPS.length, line = cn("border-t-2", total ? "border-coral-foreground" : "border-coral-foreground/25");
+          const number = cn("leading-none font-[650] tracking-[-0.045em]", total ? "py-6 text-[clamp(30px,7.4vw,112px)] md:py-8" : "py-5 text-[clamp(24px,5vw,72px)] md:py-6");
+          return (
+            <tr key={name}>
+              <th scope="row" className={cn(line, "pr-2 text-left text-[clamp(15px,2.3vw,32px)] leading-tight tracking-[-0.02em]", total ? "font-bold" : "font-semibold")}>{name}</th>
+              <td className={cn(line, CELL, number)}>{percent(alone, of)}%</td>
+              <td className={cn("border-t-2 border-stage-line", CELL, OURS, number, total && "rounded-b-[20px] text-coral sm:rounded-b-[32px]")}>{percent(both, of)}%</td>
+              <td className={cn(line, "pl-2 text-right text-[clamp(18px,3.6vw,52px)] leading-none font-[650] tracking-[-0.04em]")}>+{percent(both, of) - percent(alone, of)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
