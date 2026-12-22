@@ -1,9 +1,9 @@
-import { useEffect, useState, type DragEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, FileSpreadsheet, Upload as UploadIcon, X } from "lucide-react";
 import { Problem } from "@/components/problem";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
-import { chatUrl, definitionsUrl, getDatasets, startDraft, title, uploadFiles, type Dataset } from "@/lib/api";
+import { chatUrl, definitionsUrl, startDraft, uploadFiles } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const TYPES = /\.(xlsx|xlsm|csv)$/i;
@@ -13,7 +13,7 @@ export function Upload() {
   const [files, setFiles] = useState<File[]>([]);
   const [name, setName] = useState("");
   const [notes, setNotes] = useState("");
-  const [over, setOver] = useState(false);
+  const [over, setOver] = useState(false);             // files are being dragged over the page
   const [wrongFiles, setWrongFiles] = useState("");
   const [problem, setProblem] = useState("");
   const [working, setWorking] = useState("");
@@ -57,24 +57,30 @@ export function Upload() {
     }
   }
 
-  const drag = (on: boolean) => (e: DragEvent) => { e.preventDefault(); setOver(on); };
+  // The whole page takes a drop, so a near miss never makes the browser open the file instead.
+  const drop = useRef<(files: FileList) => void>(() => {});
+  drop.current = (list) => { if (!working) add(list); };
+  useEffect(() => {
+    const files = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
+    const onOver = (e: DragEvent) => { if (files(e)) { e.preventDefault(); setOver(true); } };
+    const onLeave = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
+    const onDrop = (e: DragEvent) => { if (files(e)) { e.preventDefault(); setOver(false); drop.current(e.dataTransfer!.files); scrollTo({ top: 0, behavior: "smooth" }); } };
+    addEventListener("dragover", onOver); addEventListener("dragleave", onLeave); addEventListener("drop", onDrop);
+    return () => { removeEventListener("dragover", onOver); removeEventListener("dragleave", onLeave); removeEventListener("drop", onDrop); };
+  }, []);
   const chosen = files.length > 0;
 
   return (
-    <div className="grid gap-3">
-      <label
-        onDragOver={drag(true)} onDragLeave={drag(false)}
-        onDrop={(e) => { drag(false)(e); if (!working) add(e.dataTransfer.files); }}
-        className={cn("relative flex flex-wrap items-center gap-x-6 gap-y-3 rounded-lg border-[1.5px] border-dashed border-input bg-card p-6 transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring sm:flex-nowrap",
-          chosen ? "sm:p-4" : "sm:p-8", working ? "opacity-50" : "cursor-pointer hover:border-primary hover:bg-accent", over && "border-primary bg-accent")}>
-        <input type="file" multiple accept=".xlsx,.xlsm,.csv" disabled={!!working} className="absolute inset-0 size-full cursor-[inherit] opacity-0"
-          onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
-        <Button asChild variant="primary" size="lg"><span><UploadIcon aria-hidden="true" />{chosen ? "Add more files" : "Choose files"}</span></Button>
-        <span className="grid gap-0.5">
-          <b className="type-ui font-semibold">or drop them here</b>
-          <span className="type-small text-muted-foreground">Excel or CSV, column names in the first row. Up to 20 files, 100 MB together.</span>
-        </span>
-      </label>
+    <div className={cn("grid gap-3", chosen && "rounded-lg border bg-card p-4 shadow-raised sm:p-6")}>
+      {over && <div className="pointer-events-none fixed inset-3 z-30 grid place-items-center rounded-lg border-2 border-dashed border-primary bg-background/95"><p className="type-title">Drop your files here</p></div>}
+      <div className="flex flex-wrap items-center gap-3">
+        <label className={cn("relative rounded-md focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring", working ? "opacity-50" : "cursor-pointer")}>
+          <input type="file" multiple accept=".xlsx,.xlsm,.csv" disabled={!!working} className="absolute inset-0 size-full cursor-[inherit] opacity-0"
+            onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
+          <Button asChild variant={chosen ? "outline" : "primary"} size="lg" className={cn(!chosen && "h-14 px-8 text-[17px]")}><span><UploadIcon aria-hidden="true" />{chosen ? "Add more files" : "Choose files"}</span></Button>
+        </label>
+        {!chosen && <Button asChild size="lg" variant="ghost" className="h-14 px-5 text-[17px] text-foreground max-sm:-ml-5"><a href={chatUrl("diabetes")}>Try sample data<ArrowRight aria-hidden="true" /></a></Button>}
+      </div>
       {wrongFiles && <Problem>{wrongFiles}</Problem>}
 
       {chosen && (
@@ -111,38 +117,7 @@ export function Upload() {
       )}
 
       {problem && <Problem>{problem}</Problem>}
-      <p className="type-small mt-2 text-muted-foreground">Files stay on this computer. Column names, common values and results are sent to Claude, so don’t upload anything that identifies a patient.</p>
-      {!chosen && <Samples />}
-    </div>
-  );
-}
-
-const SAMPLE_NOTES: Record<string, string> = {
-  diabetes: "Weekly data for the brand Glucavex",
-  immunology: "Monthly data for the brand Dermavio",
-};
-
-function Samples() {
-  const [samples, setSamples] = useState<Dataset[]>([]);
-  const [problem, setProblem] = useState("");
-  useEffect(() => { getDatasets().then((all) => setSamples(all.filter((d) => !d.uploaded)), (e: Error) => setProblem(e.message)); }, []);
-
-  if (problem) return <Problem>{problem}</Problem>;
-  if (!samples.length) return null;
-  return (
-    <div className="mt-3 grid gap-3">
-      <h2 className="type-ui font-semibold">Or try it with sample data</h2>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {samples.map(({ name, description }) => (
-          <a key={name} href={chatUrl(name)} className="flex items-center justify-between gap-3 rounded-md border border-input bg-background px-4 py-3 transition-colors hover:bg-accent">
-            <span className="grid min-w-0">
-              <b className="type-ui font-semibold">{title(name)}</b>
-              <span className="type-small line-clamp-2 text-muted-foreground">{SAMPLE_NOTES[name] ?? description}</span>
-            </span>
-            <ArrowRight className="size-4 shrink-0" aria-hidden="true" />
-          </a>
-        ))}
-      </div>
+      <p className={cn("type-small text-muted-foreground", !chosen && "max-w-[25em]")}>Excel or CSV, up to 100 MB. Results are sent to Claude, so leave out anything that identifies a patient.</p>
     </div>
   );
 }

@@ -29,6 +29,8 @@
   --ring: #8a1246;
   --sidebar: #fbf7f9;
   --berry: #8a1246;
+  --capsule: #8f1048;
+  --daylight: linear-gradient(105deg, #ffffff 30%, #fff3ef 58%, #ffd9cd 100%);
   --coral: #ff8a73;
   --coral-foreground: #3a0a20;
   --coral-soft: #fff0ec;
@@ -72,6 +74,8 @@
   --ring: #ff9c88;
   --sidebar: #1a1015;
   --berry: #c4487f;
+  --capsule: #a5174f;
+  --daylight: radial-gradient(90% 110% at 78% 45%, #4a1530 0%, #2a0f1d 45%, #160d12 85%);
   --coral: #ff8a73;
   --coral-foreground: #3a0a20;
   --coral-soft: #3a1e1c;
@@ -132,10 +136,13 @@
   --color-series-5: var(--series-5);
   --color-series-6: var(--series-6);
   --color-stage: var(--stage);
+  --color-capsule: var(--capsule);
   --color-stage-foreground: var(--stage-foreground);
   --color-stage-muted: var(--stage-muted);
   --color-stage-line: var(--stage-line);
   --ease-join: cubic-bezier(.65, 0, .15, 1);
+  --animate-across: across .8s cubic-bezier(.65, 0, .15, 1) both;
+  --animate-back: back .8s cubic-bezier(.65, 0, .15, 1) both;
   --animate-rise: rise .6s cubic-bezier(.2, .7, .2, 1) both;
   --font-sans: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", Consolas, Menlo, monospace;
@@ -191,7 +198,11 @@
 @keyframes turn { to { transform: rotate(180deg); } }
 
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes across { from { opacity: 0; clip-path: inset(0 100% 0 0); } }
+@keyframes back { from { opacity: 0; clip-path: inset(0 0 0 100%); } }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+.daylight { background: var(--daylight); }
 
 /* Dots for the part of a capsule that isn't filled. */
 .dots { background-image: radial-gradient(circle, var(--stage-line) 2.5px, transparent 3px); background-size: 14px 14px; background-position: center; }

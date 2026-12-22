@@ -64,13 +64,27 @@ function Drawing({ layout: { top, width, height, box, at, arrows, labels }, id, 
   );
 }
 
-/** lit: the boxes that are at work in the step being shown. */
+const Layer = ({ name, tools, note }: { name: string; tools: string; note?: string }) => (
+  <p className="type-ui flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-5 py-4 sm:px-8"><b className="type-subheading">{name}</b><span className="font-semibold text-berry dark:text-primary">{tools}</span>{note && <span className="font-normal text-muted-foreground lg:ml-auto">{note}</span>}</p>
+);
+
+/** The whole system in layers, with a question's path inside the server.
+ *  lit: the boxes that are at work in the step being shown. */
 export function Architecture({ lit }: { lit: readonly Node[] }) {
   return (
     <figure className="mt-12">
       <p className="sr-only">You ask in plain English. Claude Haiku reads the question using the names in the semantic layer, the metrics you approved. If a metric covers it, the compiler builds the SQL from its formula with sqlglot. If none does, Claude Sonnet writes the SQL. Either way the SQL is checked to be read-only, then DuckDB runs it on your files, and Claude Haiku writes the answer from the result.</p>
-      <Drawing layout={ACROSS} id="across" lit={lit} className="max-lg:hidden" />
-      <Drawing layout={DOWN} id="down" lit={lit} className="mx-auto max-w-[400px] lg:hidden" />
+      <div className="overflow-hidden rounded-lg border border-input bg-background">
+        <Layer name="The pages" tools="React, Tailwind CSS" />
+        <div className="border-y border-input bg-muted">
+          <Layer name="The server" tools="Python, FastAPI" note="LangGraph and LangChain move each question through these steps" />
+          <div className="px-4 pt-4 pb-8 sm:px-8 lg:pt-6 lg:pb-10">
+            <Drawing layout={ACROSS} id="across" lit={lit} className="max-lg:hidden" />
+            <Drawing layout={DOWN} id="down" lit={lit} className="mx-auto max-w-[400px] lg:hidden" />
+          </div>
+        </div>
+        <Layer name="The tests" tools="MLflow" note="Records every scored run" />
+      </div>
       <figcaption className="type-ui mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 font-normal text-muted-foreground">
         {Object.values(LOOK).map(({ name, box }) => <span key={name} className="flex items-center gap-2"><svg width="16" height="16" aria-hidden="true"><rect x="1" y="1" width="14" height="14" rx="4" className={box} /></svg>{name}</span>)}
         <span>If your data can’t answer the question, it says so or asks what you meant.</span>

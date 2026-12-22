@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { ArrowRight, Upload as UploadIcon } from "lucide-react";
-import { DitherCapsule } from "@/components/dither-capsule";
+import { Closing } from "@/components/landing/closing";
 import { Demo } from "@/components/landing/demo";
+import { GlassCapsule } from "@/components/landing/glass-capsule";
 import { Halves } from "@/components/landing/halves";
 import { HowItWorks } from "@/components/landing/how-it-works";
 import { Privacy } from "@/components/landing/privacy";
@@ -9,7 +9,6 @@ import { QUESTIONS, Scores } from "@/components/landing/scores";
 import { ThreeShares } from "@/components/landing/three-shares";
 import { Mark } from "@/components/mark";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { Button } from "@/components/ui/button";
 import { Upload } from "@/components/upload";
 import { chatUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -22,39 +21,26 @@ const Section = ({ id, tint, children }: { id?: string; tint?: boolean; children
   <section id={id} className={cn(tint && "border-y bg-sidebar")}><div className={cn(WRAP, "py-16 md:py-28")}>{children}</div></section>
 );
 
-const STACK = [
-  ["Claude Haiku", "Reads questions and writes answers"],
-  ["Claude Sonnet", "Drafts definitions, and writes SQL when none fits"],
-  ["DuckDB", "Runs every query, locked to reading"],
-  ["sqlglot", "Builds the SQL, and checks every query is read-only"],
-  ["Python and FastAPI", "Serves the page and the API"],
-  ["LangChain and LangGraph", "Moves each question from step to step"],
-  ["MLflow", "Records every test run"],
-  ["React and Tailwind CSS", "The pages you see"],
-];
-
 export function Landing() {
   return (
-    <div className="overflow-x-clip">
-      <header className={cn(WRAP, "flex min-h-[68px] items-center gap-4 sm:gap-6")}>
-        <a href="/" className="type-ui flex items-center gap-2 font-semibold whitespace-nowrap"><Mark />Pharma Semantic SQL</a>
-        <nav aria-label="Sections" className="type-ui ml-auto flex gap-6 text-muted-foreground max-sm:hidden">
-          <a href="#demo" className="py-2 hover:text-foreground">See it work</a>
-          <a href="#why" className="py-2 hover:text-foreground">Why</a>
-          <a href="#how" className="py-2 hover:text-foreground">How it works</a>
-          <a href="#stack" className="py-2 hover:text-foreground">Tech stack</a>
-          <a href="#privacy" className="py-2 hover:text-foreground">Privacy</a>
+    <div className="relative overflow-x-clip">
+      <header className={cn(WRAP, "absolute inset-x-0 top-0 z-10 flex min-h-[72px] items-center gap-4 sm:gap-8")}>
+        <a href="/" className="type-ui flex items-center gap-2 text-[17px] font-semibold whitespace-nowrap"><Mark />Pharma Semantic SQL</a>
+        <nav aria-label="Sections" className="type-ui ml-auto flex gap-8 max-sm:hidden">
+          <a href="#demo" className="py-2 hover:text-primary">See it work</a>
+          <a href="#how" className="py-2 hover:text-primary">How it works</a>
+          <a href="#privacy" className="py-2 hover:text-primary">Privacy</a>
         </nav>
         <div className="max-sm:ml-auto"><ThemeToggle /></div>
       </header>
 
       <main>
-        <section id="upload" className={cn(WRAP, "relative pt-8 pb-16")}>
-          <DitherCapsule className="absolute -top-[118px] -right-[122px] w-[200px] opacity-60 md:-right-[170px] md:w-[420px] xl:-top-5 xl:-right-[90px] xl:w-[640px] xl:opacity-100" />
-          <div className="relative grid max-w-[660px] gap-6">
-            <h1 className="type-display max-w-[10.5em] text-balance max-sm:text-[clamp(30px,9.6vw,44px)]">Upload your data here to get started</h1>
-            <p className="type-lead max-w-[33em] text-muted-foreground">Then ask it questions in plain English. Every number comes from a definition you approved, and you can always see the SQL.</p>
-            <Upload />
+        <section id="upload" className="daylight relative isolate flex pt-[72px] min-h-[min(100svh,960px)] flex-col max-lg:min-h-[max(100svh,760px)]">
+          <GlassCapsule className="absolute inset-0 -z-10 size-full" />
+          <div className={cn(WRAP, "grid content-center gap-7 max-lg:pt-8 max-lg:pb-[330px] lg:flex-1 lg:pb-20")}>
+            <h1 className="max-w-[8.6em] text-[clamp(38px,5.7vw,86px)] leading-[1] font-[650] tracking-[-0.042em]">Upload your data here to get started</h1>
+            <p className="type-lead max-w-[25em]">Ask it questions in plain English. Every number comes from a definition you approved.</p>
+            <div className="max-w-[540px]"><Upload /></div>
           </div>
         </section>
 
@@ -62,6 +48,7 @@ export function Landing() {
           <h2 className={TITLE}>Ask a question, get a number you can check</h2>
           <p className={LEAD}>Three questions on the diabetes sample data. Switch the chart, or open the SQL behind it.</p>
           <Demo />
+          <p className="type-body mt-6 text-center text-muted-foreground">There’s an immunology sample too. <a href={chatUrl("immunology")} className="font-semibold text-foreground underline decoration-input underline-offset-4 hover:decoration-current">Ask about Dermavio</a></p>
         </Section>
 
         <Section id="why">
@@ -88,32 +75,13 @@ export function Landing() {
           <HowItWorks />
         </Section>
 
-        <Section id="stack">
-          <h2 className={TITLE}>What it’s built with</h2>
-          <p className={LEAD}>One command runs the page, the API and the database on your own computer.</p>
-          <dl className="mt-10 grid gap-x-16 border-t md:grid-cols-2">
-            {STACK.map(([what, does]) => (
-              <div key={what} className="grid items-baseline gap-x-4 border-b py-4 sm:grid-cols-2"><dt className="type-subheading">{what}</dt><dd className="type-ui text-muted-foreground">{does}</dd></div>
-            ))}
-          </dl>
-        </Section>
-
-        <Section id="privacy" tint>
+        <Section id="privacy">
           <h2 className={TITLE}>Know what leaves your computer</h2>
           <p className={LEAD}>Results can contain rows from your data, so don’t upload anything that identifies a patient.</p>
           <Privacy />
         </Section>
 
-        <section className="relative overflow-hidden bg-stage text-stage-foreground">
-          <DitherCapsule className="absolute -right-24 -bottom-28 w-[300px] opacity-60 md:-top-24 md:right-0 md:bottom-auto md:w-[620px] md:opacity-100" />
-          <div className={cn(WRAP, "relative grid min-h-[440px] content-center justify-items-start gap-6 py-20 max-md:pb-56")}>
-            <h2 className="type-display max-w-[9em] text-balance max-sm:text-[40px]">Try it on your own numbers</h2>
-            <div className="flex flex-wrap gap-3">
-              <Button asChild variant="primary" size="lg" className="bg-coral text-coral-foreground hover:not-disabled:bg-coral/90"><a href="#upload"><UploadIcon aria-hidden="true" />Upload your data</a></Button>
-              <Button asChild size="lg" className="border-stage-muted bg-transparent hover:not-disabled:bg-stage-line hover:not-disabled:text-stage-foreground"><a href={chatUrl("diabetes")}>Open the sample chat<ArrowRight aria-hidden="true" /></a></Button>
-            </div>
-          </div>
-        </section>
+        <Closing />
       </main>
 
       <footer className={cn(WRAP, "flex flex-wrap items-center justify-between gap-x-8 gap-y-2 py-8")}>
